@@ -118,7 +118,7 @@ def password(client, monkeypatch):
 
 def test_token_check(password):
     c = password
-    assert c.get("/api/auth/token", headers={"x-lpl-token": "s3cret-test"}).json() == {"required": True, "ok": True}
+    assert c.get("/api/auth/token", headers={"x-lpl-token": "s3cret-test"}).json() == {"required": True, "ok": True, "kind": "password"}
     r = c.get("/api/auth/token", headers={"x-lpl-token": "wrong"})
     assert r.status_code == 401 and r.json() == {"detail": "login required"}
     assert c.get("/api/auth/token").status_code == 401
@@ -212,7 +212,7 @@ def test_late_done_from_first_taker_is_accepted_once(clean, monkeypatch):
 
 def test_token_check_alias(password):
     c = password
-    assert c.get("/api/auth/check", headers={"x-lpl-token": "s3cret-test"}).json() == {"required": True, "ok": True}
+    assert c.get("/api/auth/check", headers={"x-lpl-token": "s3cret-test"}).json() == {"required": True, "ok": True, "kind": "password"}
     assert c.get("/api/auth/check").status_code == 401
     assert c.get("/api/auth/check", headers={"x-lpl-token": "wrong"}).status_code == 401
 

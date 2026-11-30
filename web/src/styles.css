@@ -892,3 +892,7 @@ td.devcheckcell, th.devcheckcell { width: 34px; padding-right: 0; }
 .strip.phone .srow.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .strip.phone .srow.grid .sth { min-width: 0; }
 .strip.phone .srow.grid .sth .box { width: 100%; height: auto; aspect-ratio: 3 / 2; }
+
+/* Devices page: how a device signs in (R7) */
+.devaccess { align-items: center; }
+.devaccess.warn { color: var(--accent-text); }

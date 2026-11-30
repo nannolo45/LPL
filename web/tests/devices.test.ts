@@ -144,3 +144,17 @@ test('device card: a PC as before', () => {
   assert.deepEqual(devicePills(pc(true, true, false), ''), [[true, 'online'], [true, 'darktable running'], [false, 'bridge script not seen']])
   assert.deepEqual(devicePills(pc(false, true, true), '5s ago'), [[false, 'offline · seen 5s ago']])
 })
+
+test('access line: own key, shared password, revoked', async () => {
+  const { accessLine } = await import('../src/devices.ts')
+  const d = (t: number) => `D${t}`
+  assert.deepEqual(accessLine(undefined, 'Pixel', 1000, d), { text: 'Access: shared password', revokable: false, warn: false })
+  assert.deepEqual(accessLine({ kind: 'password' }, 'Pixel', 1000, d).text, 'Access: shared password')
+  const own = accessLine({ kind: 'device', token_id: 3, since: 10, last_used: 1000 - 300 }, 'Pixel', 1000, d)
+  assert.deepEqual(own, { text: 'Access: own key since D10, last used 5 min ago', revokable: true, warn: false })
+  assert.equal(accessLine({ kind: 'device', token_id: 3, since: 10, last_used: null }, 'Pixel', 1000, d).text, 'Access: own key since D10, not used yet')
+  const rev = accessLine({ kind: 'revoked', token_id: 3, revoked: 20, refused: 990 }, 'Pixel', 1000, d)
+  assert.equal(rev.text, 'Access: key revoked D20. Pixel tried it just now; it needs the password again.')
+  assert.equal(rev.revokable, false); assert.equal(rev.warn, true)
+  assert.equal(accessLine({ kind: 'revoked', token_id: 3, revoked: 20, refused: null }, 'Pixel', 1000, d).text, 'Access: key revoked D20. Pixel needs the password again.')
+})

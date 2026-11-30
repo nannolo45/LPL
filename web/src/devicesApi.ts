@@ -26,6 +26,8 @@ export const devicesApi = {
   merge: (id: string, into: string) => call<{ ok: boolean }>('POST', `${dev(id)}/merge`, { into }),
   /** Take an offline device off the list (it comes back if it connects again). */
   forget: (id: string) => call<{ ok: boolean }>('DELETE', dev(id)),
+  /** Revoke a device's own key (R7): it must sign in with the password again. */
+  revokeKey: (tokenId: number) => call<{ ok: boolean }>('DELETE', `/api/agents/tokens/${tokenId}`),
 }
 
 /** Ask the store to fetch the devices' state now, instead of at its next round (after Stop, Resume, a fold…). */

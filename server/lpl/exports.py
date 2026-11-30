@@ -2,6 +2,7 @@
 """Exports received from the darktable Android app (R18, docs/exports-r18.md): where they are stored, the table, the
 list / download / delete. The upload itself is streamed to disk in api.py."""
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -12,7 +13,27 @@ from .config import config
 
 FORMATS = {"jpg": "jpeg", "jpeg": "jpeg", "png": "png", "tif": "tiff", "tiff": "tiff", "webp": "webp"}
 MAX_BYTES = int(os.environ.get("LPL_MAX_EXPORT_MB", "4096")) * 1024 * 1024
-SERVER_CAPS = ["versions", "exports"]
+SERVER_CAPS = ["versions", "exports", "upload_id"]
+UPLOAD_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def migrate(c) -> None:
+    """photo_exports.upload_id (R20): the sender's own id of one upload, so a repeated POST does not store a second file.
+    Unique per (agent, upload_id); rows without one are not affected."""
+    if "upload_id" not in {r[1] for r in c.execute("PRAGMA table_info(photo_exports)").fetchall()}:
+        c.execute("ALTER TABLE photo_exports ADD COLUMN upload_id TEXT")
+    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_photo_exports_upload ON photo_exports(COALESCE(agent,''), upload_id) "
+              "WHERE upload_id IS NOT NULL")
+
+
+def by_upload_id(agent: Optional[str], upload_id: str):
+    return db.conn().execute("SELECT * FROM photo_exports WHERE COALESCE(agent,'')=? AND upload_id=?",
+                             (agent or "", upload_id)).fetchone()
+
+
+def forget_upload_id(eid: int) -> None:
+    """The export's file is gone: the pair may be stored again as a new export. Caller holds db.write_lock."""
+    db.conn().execute("UPDATE photo_exports SET upload_id=NULL WHERE id=?", (eid,))
 
 
 def clean_name(name: str) -> str:
@@ -91,7 +112,8 @@ def free_name(d: Path, name: str) -> Path:
     return p
 
 
-def add(pid: int, version: int, tmp: Path, dest_dir: Path, name: str, size: int, agent: Optional[str]) -> Dict[str, Any]:
+def add(pid: int, version: int, tmp: Path, dest_dir: Path, name: str, size: int, agent: Optional[str],
+        upload_id: Optional[str] = None) -> Dict[str, Any]:
     """Move the finished upload tmp into place (never over a file) and record it. Caller holds db.write_lock."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = free_name(dest_dir, name)
@@ -99,8 +121,8 @@ def add(pid: int, version: int, tmp: Path, dest_dir: Path, name: str, size: int,
     os.replace(tmp, dest)
     fmt = FORMATS[dest.suffix.lstrip(".").lower()]
     cur = db.conn().execute(
-        "INSERT INTO photo_exports(photo_id,version,path,name,size,format,created,agent) VALUES(?,?,?,?,?,?,?,?)",
-        (pid, version, shown(dest), dest.name, size, fmt, time.time(), agent))
+        "INSERT INTO photo_exports(photo_id,version,path,name,size,format,created,agent,upload_id) VALUES(?,?,?,?,?,?,?,?,?)",
+        (pid, version, shown(dest), dest.name, size, fmt, time.time(), agent, upload_id))
     return {"export_id": cur.lastrowid, "path": shown(dest)}
 
 
