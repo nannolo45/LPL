@@ -1565,11 +1565,14 @@ async def put_preview(pid: int, request: Request, version: Optional[int] = None)
     import io
     from PIL import Image
     n = _version_arg(version)
-    photo_row(pid)
+    r = photo_row(pid)
     data = await request.body()
     try:
         img = Image.open(io.BytesIO(data))
         img.load()
+        img = media.upright(img)  # a JPEG that still carries an orientation tag: turned here (previews keep no EXIF)
+        if media.looks_sideways(img.size, r["width"], r["height"], r["orientation"]):
+            img = media._rotate(img, r["orientation"])  # rendered without the camera's orientation applied
         media.save_previews(img.convert("RGB"), pid, n)
     except Exception as e:
         raise HTTPException(400, "bad image: %s" % e)
