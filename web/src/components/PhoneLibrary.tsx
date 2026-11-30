@@ -144,13 +144,13 @@ export function ViewBar({ layout, page, onSort, onFilter, setLayout }: {
   const list = isListType(layout)
   return (
     <div className="mview">
-      <button className="pill sort" onClick={onSort} aria-label={'Sort: ' + sortLabel(s.sort).slice(2)}><span className="ellipsis">{sortLabel(s.sort)}</span></button>
-      <button className={'pill filt' + (f.on ? ' on' : '')} onClick={onFilter} aria-label={f.on ? 'Filters: ' + f.text.slice(2) : 'Filters'}><span className="ellipsis">{f.text}</span></button>
-      <span className="grow" />
       <div className="mswitch" role="group" aria-label="Layout">
         <button className={!list ? 'on' : ''} aria-pressed={!list} aria-label={layout === 'justified' || (list && page.gridKind === 'justified') ? 'Justified' : 'Grid'} onClick={() => setLayout(switchTo('grid', page))}>{IC.grid}</button>
         <button className={list ? 'on' : ''} aria-pressed={list} aria-label={layout === 'compact' || (!list && page.listKind === 'compact') ? 'Compact list' : 'List'} onClick={() => setLayout(switchTo('list', page))}>{IC.list}</button>
       </div>
+      <span className="grow" />
+      <button className="pill sort" onClick={onSort} aria-label={'Sort: ' + sortLabel(s.sort).slice(2)}><span className="ellipsis">{sortLabel(s.sort)}</span></button>
+      <button className={'pill filt' + (f.on ? ' on' : '')} onClick={onFilter} aria-label={f.on ? 'Filters: ' + f.text.slice(2) : 'Filters'}><span className="ellipsis">{f.text}</span></button>
     </div>
   )
 }
