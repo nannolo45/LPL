@@ -62,3 +62,16 @@ Today's LPL dark theme and accent; 44 px touch targets; no new dependencies.
   3 and 6 per row, list, compact, justified, search open, filter active, menu open, tabs overview, settings page, Folders
   and Series headers. Desktop screenshot showing no change.
 - Back gesture: tabs overview and settings are layers in `back.ts`.
+
+## As built (branch `phone-library-ui`)
+- Code: `web/src/phonelayout.ts` (labels, per-row clamping, justified rows, settings defaults, "make default"; pure),
+  `web/src/phonetabs.ts` (each tab's layout, per-row and scroll), `web/src/phonestate.ts` (browser storage),
+  `components/PhoneLibrary.tsx` (header, toolbar, layouts, per-row control, pinch, long press),
+  `components/PhoneTabs.tsx` (tabs overview, tab strip), `components/PhoneLayoutSettings.tsx` (Settings › Layout & views).
+- Storage: this browser only, `localStorage["lpl.phone.layout"]` (settings) and `localStorage["lpl.phone.tabs"]`
+  (per tab and page, key `<tab id>/<page>`); the desktop's tabs (`lpl.tabs`) are unchanged.
+- Pages with layout settings: Library, Folders (a folder's photos opened from Folders), Series ("Photos in order").
+  The board keeps its own settings under Board (not duplicated here).
+- Devices dot: green idle, amber sending / stopping / waiting, red a transfer stopped, none when all devices are offline.
+- Tests: `web/tests/phonelayout.test.ts`; rendered check with screenshots: `web/tests/phone-library-check.py`
+  (`docs/shots/phone-library/`).

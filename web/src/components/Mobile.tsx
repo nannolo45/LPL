@@ -196,7 +196,7 @@ export function MobileApp() {
   }
   const tabsBtn = lay.tabsWhere === 'header' && <button className="btn big" style={{ minWidth: 44, fontWeight: 600 }} aria-label={`Tabs: ${s.tabs.length} open`} title="Tabs" onClick={() => setTabsOpen(true)}>{s.tabs.length}</button>
   const devBtn = !s.isLocal && <DevicesIconPhone pressed={devices} onOpen={() => (devices ? closeDevices() : setDevices(true))} />
-  const moreBtn = <button className="iconbtn" aria-label="More" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(true)}>{IC.more}</button>
+  const moreBtn = <button className="iconbtn" aria-label="More options" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(true)}>{IC.more}</button>
   const menuItems: ([string, () => void] | null)[] = onLib
     ? [['Select…', () => setSelecting(true)], ['Open in new tab', openNewTab], s.isLocal ? null : ['Devices', () => setDevices(true)],
        ['Settings › Layout & views', () => setSettings('layout')], [`Make this the default for ${PAGE_NAME[lpg]}`, makeDefault]]
