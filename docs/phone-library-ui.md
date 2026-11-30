@@ -88,3 +88,26 @@ Branch `phone-layout-followup` from `main`.
    photo count and date range. The toolbar's − n/row + control works on the Folders page too (it changes tiles per
    row there).
 Tests for each; screenshots added to `docs/shots/phone-library/`; Docker and Windows agent runs green.
+
+## As built (branch `phone-layout-followup`)
+- **Devices dot:** `devicesDot()` in `web/src/phonelayout.ts`: red a transfer stopped, amber sending / stopping /
+  waiting, grey when no device is online (also with no device yet, and a transfer paused because its device went
+  offline), green otherwise. Grey is `var(--muted)`.
+- **Board:** Settings › Layout & views › Board (phone): photo size Small / Medium / Large (30 / 50 / 80 %) or a slider
+  (20–200 %); it is the zoom a board opens at on the phone (the existing `boardZoomPhone`, saved in the library). Each
+  tab keeps the zoom you choose on its board (pinch, − / +) under `lpl.phone.tabs["<tab>/board"].zoom`; until then the
+  photo size applies. On the phone the zoom is no longer taken from the per-board view memory (`lpl.boardview.*`, still
+  used for the position and on the desktop). File name, stars and colour labels on photos (phone only,
+  `lpl.phone.layout.board`, default off; they keep their size on screen at any zoom), reading-order numbers and snap
+  to grid (library settings shared with the desktop). The phone's Settings no longer has a Board section: its other
+  board settings are under "More board settings" on this page. The desktop's Settings › Board is unchanged (it still
+  has the opening zoom and snap), so no link was needed there.
+- **Folders:** Settings › Layout & views › Folders starts with "Folder tiles": tiles per row upright 1–4 (default 2),
+  sideways 2–8 (default 4), photo count and dates on the tiles (default on), in `lpl.phone.layout.folderTiles`. The
+  Folders tab has the floating − n / row + control; with "each tab remembers its layout" it changes this tab only
+  (`lpl.phone.tabs["<tab>/folders-tiles"]`), else the default. ⋮ › Settings on Folders opens this page.
+- Tests: `web/tests/phonelayout.test.ts` (dot, tile and zoom ranges, stored settings old and new);
+  `web/tests/phone-library-check.py` (rendered: grey dot, Folders 2 → 4 per row, info off, Board settings, board at
+  80 % with marks, the tab's own zoom, desktop Settings › Board unchanged). Screenshots: `phone-folders-4`,
+  `phone-folders-no-info`, `phone-settings-folders`, `phone-settings-board`, `phone-board-marks`,
+  `desktop-settings-board` in `docs/shots/phone-library/`.

@@ -7,7 +7,9 @@ import { useAsk } from './Ask'
 import { FolderIcon, LinkIcon } from './SeriesTree'
 import { actionFor, comboOf, keysOf, typingIn, useShortcutsVersion } from '../shortcuts'
 import { getSettings, setSetting, Settings, useSettings } from '../settings'
-import { LABELS } from '../fields'
+import { LABELS, stars } from '../fields'
+import { usePhoneLayout } from '../phonestate'
+import { boardTabZoom, rememberBoardZoom } from './PhoneLibrary'
 import { EditOnPhone } from './PhoneEdit'
 import { VersionBadge } from './Versions'
 import { selectionIds } from '../devices'
@@ -142,7 +144,12 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
   const [space, setSpace] = useState(false)
   const [name, setName] = useState('')
   const opt = useSettings()
-  const [zoom, setZoom] = useState(() => { const st = getSettings(); return (s.isMobile ? st.boardZoomPhone : st.boardZoom) / 100 })
+  // the phone: the zoom is the board's photo size (Settings › Layout & views › Board), kept per tab, not per board
+  const [zoom, setZoom] = useState(() => { const st = getSettings(); return s.isMobile ? boardTabZoom(s.activeTab, st.boardZoomPhone) / 100 : st.boardZoom / 100 })
+  const lay = usePhoneLayout()
+  const marks = s.isMobile ? lay.board : null  // the phone: file names, stars and colour labels on photos
+  const zoom0 = useRef(zoom)  // only a zoom the user chose is kept for the tab; until then Settings' photo size applies
+  useEffect(() => { if (s.isMobile && zoom !== zoom0.current) rememberBoardZoom(s.activeTab, Math.round(zoom * 100)) }, [zoom])
   const sn = (v: number) => (opt.boardSnap ? Math.round(v / 20) * 20 : v)  // snap to the grid when that's on
   const drag = useRef<Drag | null>(null)
   // while dragging, the moving things are shifted with a CSS variable instead of redrawing the whole board
@@ -280,7 +287,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
       return { items: its, frames: r.frames }
     }).catch(e => { if (!/not found/.test(e.message)) s.toast(e.message); return null })  // not found: it was just deleted, the view is about to change
   }, [target.kind, target.id])
-  useEffect(() => { needInitialScroll.current = true; origin.current = null; const v = readView(viewKey); if (v) setZoom(v.z); setSelShapes([]); setSelFrames([]); setEditing(null); undoStack.current = []; redoStack.current = []; setHist(h => h + 1); load() }, [load])
+  useEffect(() => { needInitialScroll.current = true; origin.current = null; const v = readView(viewKey); if (v && !s.isMobile) setZoom(v.z); setSelShapes([]); setSelFrames([]); setEditing(null); undoStack.current = []; redoStack.current = []; setHist(h => h + 1); load() }, [load])
   // something changed elsewhere (the strip, the tree, the link, Add photos): load again; what was here before is one undo step
   const seenRev = useRef(rev)
   useEffect(() => {
@@ -954,7 +961,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                 onPointerDownCapture={touchDown} onPointerMoveCapture={touchMove} onPointerUpCapture={touchUp} onPointerCancelCapture={touchUp}>
                 <div className="canvas" data-bg="1" style={{ width: W * zoom, height: H * zoom }} onPointerDown={onBgDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
                   onDoubleClick={e => { if (tool === 'select' && (e.target as HTMLElement).dataset?.bg) addNote(toBoard(e)) }}>
-                  <div ref={inner} data-bg="1" style={{ transform: `scale(${zoom}) translate(${-ox}px, ${-oy}px)`, transformOrigin: '0 0', width: W, height: H, position: 'absolute', left: 0, top: 0 }}>
+                  <div ref={inner} data-bg="1" style={{ transform: `scale(${zoom}) translate(${-ox}px, ${-oy}px)`, transformOrigin: '0 0', width: W, height: H, position: 'absolute', left: 0, top: 0, ...(marks ? { '--bz': (1 / zoom).toFixed(3) } as React.CSSProperties : {}) }}>
                     {frameOrder.map(i => { const f = frames[i]; const grp = isFolder && (f.sub_id != null || f.group) ? groups.get(f.sub_id ?? -1) ?? null : undefined; return (
                       <div key={f.id ?? 'n' + i} data-bg="1" data-sub={f.sub_id ?? undefined} className={'frame' + (grp !== undefined ? ' group' + (linked ? '' : ' loose') : '') + (f.maybe ? ' maybe' : '') + (moving?.frames.has(i) ? ' moving' : '') + (selFrames.includes(i) ? ' fsel' : '')}
                         style={{ left: f.x, top: f.y, width: f.w, height: f.h, ...frameLook(f) }}>
@@ -989,6 +996,13 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                           {(hiDone.current.has(it.id) || (seen && meets(seen, { x: it.x, y: it.y, w, h }) && hiDone.current.add(it.id))) && <img className="hi" src={thumbUrl(it, 'l')} alt="" draggable={false} decoding="async" />}
                           <VersionBadge p={it} />
                           {it.hidden ? <span className="num maybe">hidden</span> : opt.boardNumbers && linked && <span className={'num' + (n ? '' : ' maybe')}>{n ? num2(n) : '?'}</span>}
+                          {marks && (marks.stars || marks.labels) && (it.rating > 0 || it.labels.length > 0) && (
+                            <span className="bmarks">
+                              {marks.labels && it.labels.map(l => <i key={l} className="ldot" style={{ background: LABELS[l].c }} />)}
+                              {marks.stars && it.rating > 0 && <span className="stars">{stars(it.rating)}</span>}
+                            </span>
+                          )}
+                          {marks?.name && <span className="bname ellipsis">{it.filename}</span>}
                         </button>
                       )
                     })}

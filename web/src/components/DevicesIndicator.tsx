@@ -11,6 +11,7 @@ import { ago, deviceCounts, onlineCount, overall, Overall } from '../transfer'
 import { refreshStatus } from '../devicesApi'
 import { useSettings } from '../settings'
 import { useTick } from './EditRecord'
+import { devicesDot } from '../phonelayout'
 import { StoppedBox, TransferBox, useDeviceActions } from './Devices'
 
 /** Open the Devices page in a tab of the tab strip; if one is open already, go to it instead. */
@@ -135,15 +136,16 @@ export function DevicesIndicatorPhone({ pressed, onOpen }: { pressed: boolean; o
 }
 
 /** The phone header's devices button (docs/phone-library-ui.md): an icon with a status dot, green when all is
- *  sent (idle), amber while photos are on their way or wait, red when a transfer was stopped; no dot while
- *  every device is offline. */
+ *  sent (idle), amber while photos are on their way or wait, red when a transfer was stopped, grey while no
+ *  device is online and nothing is failing (devicesDot in phonelayout.ts). */
 export function DevicesIconPhone({ pressed, onOpen }: { pressed: boolean; onOpen: () => void }) {
+  const s = useStore()
   const { o } = useOverall()
-  const dot = o.kind === 'idle' ? 'ok' : o.kind === 'running' || o.kind === 'stopping' || o.kind === 'waiting' ? 'busy' : o.kind === 'stopped' ? 'err' : ''
+  const dot = devicesDot(o.kind, s.agents.filter(a => a.online).length)
   return (
     <button className={'iconbtn devdot' + (pressed ? ' on' : '')} aria-pressed={pressed} aria-label={o.label} title="Devices" onClick={onOpen}>
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="14" height="10" rx="1.5" /><path d="M6 19h7M9.5 15v4" /><rect x="17" y="9" width="4.5" height="10" rx="1" /></svg>
-      {dot && <i className={'dot ' + dot} />}
+      <i className={'dot ' + dot} data-dot={dot} />
     </button>
   )
 }

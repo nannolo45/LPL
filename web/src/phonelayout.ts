@@ -27,7 +27,13 @@ export interface PhoneLayoutSettings {
   tabRemembers: boolean
   barBoard: boolean
   barDevices: boolean
+  /** the Folders tab's tiles (follow-up, 30 Nov): tiles per row and whether a tile shows its photo count and dates */
+  folderTiles: FolderTiles
+  /** the board on the phone: what shows on its photos (its photo size is the zoom it opens at, see boardSize) */
+  board: BoardShows
 }
+export interface FolderTiles { perRowUp: number; perRowSide: number; info: boolean }
+export interface BoardShows { name: boolean; stars: boolean; labels: boolean }
 
 export const PER_ROW = { up: [1, 6], side: [1, 10] } as const
 export const clampPerRow = (n: unknown, o: Orient): number => {
@@ -36,11 +42,29 @@ export const clampPerRow = (n: unknown, o: Orient): number => {
   return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : (o === 'up' ? 3 : 6)
 }
 
+/** Folder tiles per row: upright 1 to 4, sideways 2 to 8. */
+export const TILES_PER_ROW = { up: [1, 4], side: [2, 8] } as const
+export const clampTiles = (n: unknown, o: Orient): number => {
+  const [lo, hi] = TILES_PER_ROW[o]
+  const v = Math.round(Number(n))
+  return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : (o === 'up' ? 2 : 4)
+}
+/** The board's photo size on the phone is the zoom it opens at (percent; 100 = the desktop's size). */
+export const BOARD_ZOOM = [20, 200] as const
+export const BOARD_SIZES: [string, number][] = [['Small', 30], ['Medium', 50], ['Large', 80]]
+export const clampZoom = (n: unknown): number => {
+  const v = Math.round(Number(n))
+  return Number.isFinite(v) ? Math.min(BOARD_ZOOM[1], Math.max(BOARD_ZOOM[0], v)) : 50
+}
+/** Which of small / medium / large a zoom is closest to. */
+export const boardSize = (zoom: number): string => BOARD_SIZES.reduce((a, b) => (Math.abs(b[1] - zoom) < Math.abs(a[1] - zoom) ? b : a))[0]
+
 const SHOW_ALL: Shows = { stars: true, labels: true, name: false, edited: true, bw: false }
 const page = (p: Partial<PageLayout> = {}): PageLayout => ({ start: 'grid', gridKind: 'grid', listKind: 'list', perRowUp: 3, perRowSide: 6, groupBy: 'sort', show: SHOW_ALL, ...p })
 export const DEFAULT_PHONE_LAYOUT: PhoneLayoutSettings = {
   pages: { lib: page(), folders: page(), series: page() },
   tabsWhere: 'bar', header: 'compact', tabRemembers: true, barBoard: false, barDevices: false,
+  folderTiles: { perRowUp: 2, perRowSide: 4, info: true }, board: { name: false, stars: false, labels: false },
 }
 export const PAGE_NAME: Record<LayoutPage, string> = { lib: 'Library', folders: 'Folders', series: 'Series' }
 
@@ -65,10 +89,17 @@ export function cleanLayoutSettings(raw: unknown): PhoneLayoutSettings {
   const o: any = raw && typeof raw === 'object' ? raw : {}
   const d = DEFAULT_PHONE_LAYOUT
   const pg = o.pages && typeof o.pages === 'object' ? o.pages : {}
+  const ft = o.folderTiles && typeof o.folderTiles === 'object' ? o.folderTiles : {}
+  const bd = o.board && typeof o.board === 'object' ? o.board : {}
   return {
     pages: { lib: cleanPage(pg.lib, d.pages.lib), folders: cleanPage(pg.folders, d.pages.folders), series: cleanPage(pg.series, d.pages.series) },
     tabsWhere: oneOf(o.tabsWhere, ['bar', 'strip', 'header'], d.tabsWhere), header: oneOf(o.header, ['compact', 'large'], d.header),
     tabRemembers: bool(o.tabRemembers, d.tabRemembers), barBoard: bool(o.barBoard, d.barBoard), barDevices: bool(o.barDevices, d.barDevices),
+    folderTiles: {
+      perRowUp: ft.perRowUp == null ? d.folderTiles.perRowUp : clampTiles(ft.perRowUp, 'up'),
+      perRowSide: ft.perRowSide == null ? d.folderTiles.perRowSide : clampTiles(ft.perRowSide, 'side'), info: bool(ft.info, d.folderTiles.info),
+    },
+    board: { name: bool(bd.name, d.board.name), stars: bool(bd.stars, d.board.stars), labels: bool(bd.labels, d.board.labels) },
   }
 }
 
@@ -189,5 +220,16 @@ export function groupPhotos(items: Photo[], by: GroupBy, seriesName?: (id: numbe
 }
 /** Tagged black and white (auto-tagging's default tag "auto|look|bnw", or a tag named so by hand). */
 export const isBW = (p: Pick<Photo, 'tags'>) => (p.tags || []).some(t => /^(bnw|b&w|b ?& ?w|black and white|monochrome)$/i.test(leaf(t)))
+
+// ------------------------------------------------------------ the header's devices dot
+/** The phone header's devices dot: green when all is sent, amber while photos are on their way or wait, red when
+ *  a transfer was stopped, grey when no device is online and nothing is failing (offline is not an error). */
+export function devicesDot(kind: string, online: number): 'ok' | 'busy' | 'err' | 'off' {
+  if (kind === 'stopped') return 'err'
+  if (kind === 'running' || kind === 'stopping' || kind === 'waiting') return 'busy'
+  if (kind === 'offline' || online === 0) return 'off'
+  return 'ok'
+}
+
 /** At 5 per row the marks on photos shrink, at 6 and more they hide. */
 export const overlayClass = (perRow: number) => (perRow >= 6 ? 'ov-none' : perRow === 5 ? 'ov-small' : '')

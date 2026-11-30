@@ -8,9 +8,11 @@ import { fmtDay, LABELS, stars } from '../fields'
 import { Thumb, useGroups, useReveal, useScrollResume } from './Library'
 import { VersionBadge } from './Versions'
 import { useBackLayer } from '../back'
-import { aspectOf, clampPerRow, filterLabel, groupPhotos, isBW, isListType, justifiedRows, Layout, LayoutPage, Orient, overlayClass, pageLayout, Shows, sortLabel, switchTo } from '../phonelayout'
-import { getPhoneTab, setPhoneLayout, setPhoneTab, usePhoneLayout, usePhoneTab } from '../phonestate'
+import { aspectOf, clampPerRow, clampTiles, clampZoom, TILES_PER_ROW, filterLabel, groupPhotos, isBW, isListType, justifiedRows, Layout, LayoutPage, Orient, overlayClass, pageLayout, Shows, sortLabel, switchTo } from '../phonelayout'
+import { getPhoneLayout, getPhoneTab, setPhoneLayout, setPhoneTab, usePhoneLayout, usePhoneTab } from '../phonestate'
 import { phoneTabKey } from '../phonetabs'
+
+const getPhoneLayoutOwn = () => getPhoneLayout().tabRemembers
 
 // ------------------------------------------------------------ icons (24 px boxes, stroke = currentColor)
 const sv = (d: React.ReactNode, size = 22) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>
@@ -61,6 +63,46 @@ export function useTabLayout(tabId: string, pg: LayoutPage) {
     else setPhoneLayout(s => ({ ...s, pages: { ...s.pages, [pg]: { ...s.pages[pg], ...(orient === 'side' ? { perRowSide: v } : { perRowUp: v }) } } }))
   }
   return { key, page: pl, layout, perRow, perRowUp, perRowSide, orient, setLayout, setPerRow, max: orient === 'side' ? 10 : 6 }
+}
+
+/** The Folders tab's tiles per row (upright 1-4, sideways 2-8) for this tab, else Settings' value; like the photo
+ *  pages, the toolbar's − n/row + changes this tab only while "each tab remembers its layout" is on. */
+export function useFolderTiles(tabId: string) {
+  const st = usePhoneLayout()
+  const key = phoneTabKey(tabId, 'folders-tiles')
+  const t = usePhoneTab(key)
+  const orient = useOrient()
+  const own = st.tabRemembers
+  const ft = st.folderTiles
+  const perRow = orient === 'side' ? ((own && t.tilesSide) || ft.perRowSide) : ((own && t.tilesUp) || ft.perRowUp)
+  const setPerRow = (n: number) => {
+    const v = clampTiles(n, orient)
+    if (own) setPhoneTab(key, orient === 'side' ? { tilesSide: v } : { tilesUp: v })
+    else setPhoneLayout(s => ({ ...s, folderTiles: { ...s.folderTiles, ...(orient === 'side' ? { perRowSide: v } : { perRowUp: v }) } }))
+  }
+  const [min, max] = TILES_PER_ROW[orient]
+  return { perRow, setPerRow, min, max, info: ft.info }
+}
+
+/** The board's zoom on the phone (its photo size): this tab's own, else Settings' "photo size". */
+export function boardTabZoom(tabId: string, fallback: number): number {
+  const own = getPhoneLayoutOwn()
+  const z = own ? getPhoneTab(phoneTabKey(tabId, 'board')).zoom : undefined
+  return z ?? fallback
+}
+export function rememberBoardZoom(tabId: string, zoom: number) {
+  if (getPhoneLayoutOwn()) setPhoneTab(phoneTabKey(tabId, 'board'), { zoom: clampZoom(zoom) }, true)
+}
+
+/** The floating − n / row + control (photos on the Library, tiles on Folders). */
+export function PerRowControl({ perRow, setPerRow, min = 1, max, what = 'Photos' }: { perRow: number; setPerRow: (n: number) => void; min?: number; max: number; what?: string }) {
+  return (
+    <div className="mperrow" role="group" aria-label={`${what} per row`}>
+      <button aria-label="Fewer per row" disabled={perRow <= min} onClick={() => setPerRow(perRow - 1)}>−</button>
+      <span aria-live="polite">{perRow} / row</span>
+      <button aria-label="More per row" disabled={perRow >= max} onClick={() => setPerRow(perRow + 1)}>+</button>
+    </div>
+  )
 }
 
 // ------------------------------------------------------------ header
@@ -287,13 +329,7 @@ export function PhonePhotos({ pg, selecting, onOpen, onLong, seriesName }: {
         {!s.loading && !s.items.length && <div className="muted" style={{ padding: 30, textAlign: 'center' }}>No photos match.</div>}
         <div id="m-sentinel" style={{ height: 1 }} />
       </div>
-      {gridType && (
-        <div className="mperrow" role="group" aria-label="Photos per row">
-          <button aria-label="Fewer per row" disabled={L.perRow <= 1} onClick={() => L.setPerRow(L.perRow - 1)}>−</button>
-          <span aria-live="polite">{L.perRow} / row</span>
-          <button aria-label="More per row" disabled={L.perRow >= L.max} onClick={() => L.setPerRow(L.perRow + 1)}>+</button>
-        </div>
-      )}
+      {gridType && <PerRowControl perRow={L.perRow} setPerRow={L.setPerRow} max={L.max} />}
     </div>
   )
 }

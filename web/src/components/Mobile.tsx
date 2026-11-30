@@ -19,7 +19,7 @@ import { PhonePhotoPage } from './PhonePhoto'
 import { selectionIds, takeDeepLink } from '../devices'
 import { useBackLayer } from '../back'
 import { phoneSpot } from '../phonetabs'
-import { IC, MenuSheet, MHeader, PhonePhotos, useTabLayout, ViewBar } from './PhoneLibrary'
+import { IC, MenuSheet, MHeader, PerRowControl, PhonePhotos, useFolderTiles, useTabLayout, ViewBar } from './PhoneLibrary'
 import { TabsOverview, TabsStrip } from './PhoneTabs'
 import { fmtCount, LayoutPage, makeDefault as makeLayoutDefault, PAGE_NAME } from '../phonelayout'
 import { copyPhoneTab, setPhoneLayout, usePhoneLayout } from '../phonestate'
@@ -152,7 +152,7 @@ export function MobileApp() {
     ? [['Select…', () => setSelecting(true)], ['Open in new tab', openNewTab], s.isLocal ? null : ['Devices', () => setDevices(true)],
        ['Settings › Layout & views', () => setSettings('layout')], [`Make this the default for ${PAGE_NAME[lpg]}`, makeDefault]]
     : [['Open in new tab', openNewTab], s.isLocal || devices ? null : ['Devices', () => setDevices(true)],
-       ['Settings', () => setSettings(board != null ? 'board' : devices ? 'devices' : 'layout')]]
+       ['Settings', () => setSettings(board != null ? 'board' : devices ? 'devices' : tab === 'folders' ? 'layout-folders' : 'layout')]]
   let header: React.ReactNode
   if (devices) header = <MHeader title="Devices" onBack={closeDevices} large={lay.header === 'large'} right={<>{tabsBtn}{moreBtn}</>} />
   else if (photo != null) header = null  // the photo page has its own header
@@ -251,7 +251,13 @@ export function MobileApp() {
 
 function FoldersViewMobile({ onOpen }: { onOpen: () => void }) {
   const s = useStore()
+  const T = useFolderTiles(s.activeTab)
   // FoldersView switches to view 'grid' when a folder is opened; follow it back to the Library tab
   useEffect(() => { if (s.view === 'grid') onOpen() }, [s.view])
-  return <FoldersView />
+  return (
+    <div style={{ position: 'relative', flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+      <FoldersView tiles={{ perRow: T.perRow, info: T.info }} />
+      <PerRowControl perRow={T.perRow} setPerRow={T.setPerRow} min={T.min} max={T.max} what="Folder tiles" />
+    </div>
+  )
 }

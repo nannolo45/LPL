@@ -174,6 +174,9 @@ a { color: var(--accent); }
 .bitem.sel { box-shadow: 0 0 0 2px #212124, 0 0 0 4px var(--accent); }
 .bitem .num { position: absolute; left: 4px; top: 4px; min-width: 14px; padding: 1px 4px; font: 600 10px/14px Inter, sans-serif; color: #1a1a1a; background: var(--accent); border-radius: 3px; }
 .bitem .num.maybe { background: #9a9aa0; }
+/* the phone's board: marks keep their size on screen whatever the zoom (--bz = 1 / zoom) */
+.bitem .bmarks { position: absolute; right: 3px; top: 3px; pointer-events: none; display: flex; align-items: center; gap: 2px; padding: 1px 4px; border-radius: 3px; background: rgba(0,0,0,.6); font-size: 10px; line-height: 14px; color: var(--accent); transform: scale(var(--bz, 1)); transform-origin: right top; }
+.bitem .bname { pointer-events: none; position: absolute; left: 0; right: 0; bottom: 0; padding: 1px 4px; background: rgba(0,0,0,.6); color: var(--text); font-size: calc(10px * var(--bz, 1)); line-height: 1.4; text-align: left; border-radius: 0 0 4px 4px; }
 .seqstrip { flex: 0 0 auto; border-top: 1px solid var(--line); background: #1b1b1e; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
 .seqstrip .thumbs { flex: 1 1 300px; min-width: 0; display: flex; gap: 6px; overflow-x: auto; }
 .seqstrip .thumbs { scrollbar-width: thin; padding: 2px; }
@@ -904,6 +907,13 @@ td.devcheckcell, th.devcheckcell { width: 34px; padding-right: 0; }
 .iconbtn.devdot .dot.ok { background: #4caf6a; }
 .iconbtn.devdot .dot.busy { background: var(--accent); }
 .iconbtn.devdot .dot.err { background: #e0544b; }
+.iconbtn.devdot .dot.off { background: var(--muted); }
+/* the phone's Folders tab at 3 and more tiles per row (Settings › Layout & views › Folders): tighter tiles */
+.ftiles.n3, .ftiles.n4, .ftiles.n5, .ftiles.n6, .ftiles.n7, .ftiles.n8 { gap: 8px; padding: 0 10px; }
+:is(.ftiles.n3, .ftiles.n4, .ftiles.n5, .ftiles.n6, .ftiles.n7, .ftiles.n8) .ftile { padding: 6px; gap: 5px; border-radius: 8px; }
+:is(.ftiles.n3, .ftiles.n4, .ftiles.n5, .ftiles.n6, .ftiles.n7, .ftiles.n8) .ftile b { font-size: 12px; }
+:is(.ftiles.n3, .ftiles.n4, .ftiles.n5, .ftiles.n6, .ftiles.n7, .ftiles.n8) .ftile-info { font-size: 10px; line-height: 1.3; }
+:is(.ftiles.n3, .ftiles.n4, .ftiles.n5, .ftiles.n6, .ftiles.n7, .ftiles.n8) .tilemenu { padding: 0 4px; min-width: 0; }
 .mhead { gap: 4px; }
 .mhead-t { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .mhead-t .display { flex: 0 0 auto; font-size: 22px; line-height: 1.15; }

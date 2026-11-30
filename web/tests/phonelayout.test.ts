@@ -2,7 +2,7 @@
 // Tests for the phone's library layouts (src/phonelayout.ts) and what each tab keeps (src/phonetabs.ts): npm test.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aspectOf, clampPerRow, cleanLayoutSettings, DEFAULT_PHONE_LAYOUT, filterLabel, fmtCount, groupPhotos, isBW, justifiedRows, makeDefault, overlayClass, pageLayout, sortLabel, switchTo } from '../src/phonelayout.ts'
+import { aspectOf, boardSize, clampPerRow, clampTiles, clampZoom, cleanLayoutSettings, devicesDot, DEFAULT_PHONE_LAYOUT, filterLabel, fmtCount, groupPhotos, isBW, justifiedRows, makeDefault, overlayClass, pageLayout, sortLabel, switchTo } from '../src/phonelayout.ts'
 import { cleanPhoneTab, copyPhoneTabs, patchPhoneTab, phoneTabKey, readPhoneTabs, writePhoneTabs } from '../src/phonetabs.ts'
 
 test('sort pill: short words, direction of the first level', () => {
@@ -130,4 +130,50 @@ test('group by, B&W mark, counts', () => {
   assert.equal(isBW({ tags: ['places|Lake'] }), false)
   assert.equal(fmtCount(2366), '2 366')
   assert.equal(fmtCount(12), '12')
+})
+
+// ------------------------------------------------------------ follow-up (owner, 30 Nov 2026)
+test('devices dot: grey when no device is online and nothing fails; green, amber and red as before', () => {
+  assert.equal(devicesDot('idle', 0), 'off')        // every device offline (or none yet)
+  assert.equal(devicesDot('offline', 0), 'off')     // a transfer waits for a device that went offline: not an error
+  assert.equal(devicesDot('offline', 1), 'off')
+  assert.equal(devicesDot('idle', 1), 'ok')
+  assert.equal(devicesDot('idle', 3), 'ok')
+  for (const k of ['running', 'stopping', 'waiting']) { assert.equal(devicesDot(k, 1), 'busy'); assert.equal(devicesDot(k, 0), 'busy') }
+  assert.equal(devicesDot('stopped', 0), 'err')     // a stop is still red, online or not
+  assert.equal(devicesDot('stopped', 2), 'err')
+})
+
+test('folder tiles: 1-4 per row upright, 2-8 sideways, defaults 2 / 4 with count and dates shown', () => {
+  assert.deepEqual(DEFAULT_PHONE_LAYOUT.folderTiles, { perRowUp: 2, perRowSide: 4, info: true })
+  assert.equal(clampTiles(0, 'up'), 1); assert.equal(clampTiles(9, 'up'), 4); assert.equal(clampTiles(3, 'up'), 3)
+  assert.equal(clampTiles(1, 'side'), 2); assert.equal(clampTiles(12, 'side'), 8); assert.equal(clampTiles('x', 'side'), 4)
+  const c = cleanLayoutSettings({ folderTiles: { perRowUp: 7, perRowSide: 1, info: false } })
+  assert.deepEqual(c.folderTiles, { perRowUp: 4, perRowSide: 2, info: false })
+  assert.deepEqual(cleanLayoutSettings({ folderTiles: 'junk' }).folderTiles, DEFAULT_PHONE_LAYOUT.folderTiles)
+  // each tab keeps its own tiles per row, clamped to the tiles' ranges (not the photos')
+  assert.deepEqual(cleanPhoneTab({ tilesUp: 6, tilesSide: 1 }), { tilesUp: 4, tilesSide: 2 })
+  const m = patchPhoneTab({}, phoneTabKey('t1', 'folders-tiles'), { tilesUp: 3 })
+  assert.deepEqual(readPhoneTabs(writePhoneTabs(m))['t1/folders-tiles'], { tilesUp: 3 })
+  assert.deepEqual(copyPhoneTabs(m, 't1', 't2')['t2/folders-tiles'], { tilesUp: 3 })
+})
+
+test('board on the phone: photo size is the opening zoom, kept per tab; marks on photos off by default', () => {
+  assert.deepEqual(DEFAULT_PHONE_LAYOUT.board, { name: false, stars: false, labels: false })
+  assert.deepEqual(cleanLayoutSettings({ board: { name: true, stars: 'yes' } }).board, { name: true, stars: false, labels: false })
+  assert.equal(boardSize(30), 'Small'); assert.equal(boardSize(50), 'Medium'); assert.equal(boardSize(80), 'Large')
+  assert.equal(boardSize(20), 'Small'); assert.equal(boardSize(60), 'Medium'); assert.equal(boardSize(200), 'Large')
+  assert.equal(clampZoom(5), 20); assert.equal(clampZoom(500), 200); assert.equal(clampZoom(NaN), 50)
+  assert.deepEqual(cleanPhoneTab({ zoom: 999 }), { zoom: 200 })
+  const m = patchPhoneTab({}, phoneTabKey('t1', 'board'), { zoom: 65 })
+  assert.deepEqual(readPhoneTabs(writePhoneTabs(m), ['t2']), {})   // closed tabs forget it
+  assert.deepEqual(readPhoneTabs(writePhoneTabs(m), ['t1'])['t1/board'], { zoom: 65 })
+})
+
+test('old stored settings (before the follow-up) still load, with the new parts at their defaults', () => {
+  const old = { pages: { lib: { perRowUp: 4 } }, tabsWhere: 'strip', header: 'large', tabRemembers: false, barBoard: true, barDevices: false }
+  const c = cleanLayoutSettings(old)
+  assert.equal(c.pages.lib.perRowUp, 4); assert.equal(c.tabsWhere, 'strip')
+  assert.deepEqual(c.folderTiles, DEFAULT_PHONE_LAYOUT.folderTiles)
+  assert.deepEqual(c.board, DEFAULT_PHONE_LAYOUT.board)
 })
