@@ -17,7 +17,7 @@ import { useVersionsFor, VersionsStrip } from './Versions'
 import { updatePreviews } from './RenderProgress'
 
 /** s.meta for one version of the photos (R17): sends `version`, and has the versions strip load again afterwards. */
-function metaFor(meta: (b: Record<string, unknown>, ids?: number[]) => Promise<void>, version?: number) {
+export function metaFor(meta: (b: Record<string, unknown>, ids?: number[]) => Promise<void>, version?: number) {
   return (b: Record<string, unknown>, ids?: number[]) => version == null ? meta(b, ids) : meta({ ...b, version }, ids).then(bumpVersions)
 }
 

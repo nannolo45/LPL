@@ -16,9 +16,9 @@ export function useListTitle(): { series: number | null; title: string | null } 
  *  opens apps only on a tap), so no job is made. Chrome goes to android-app.html by itself when the app is
  *  missing; Firefox doesn't reliably, so if the page is still showing a moment after the tap, a note says so.
  *  The LPL shell app handles the link itself and says so natively when the app is missing: no note there. */
-export function EditOnPhone({ ids, start, series, title, version, className = 'btn big', label = 'Edit on this phone' }: {
-  ids: number[]; start: number; series?: number | null; title?: string | null; version?: number | null; className?: string; label?: string
-}) {
+/** What "Edit on this phone" needs: whether the darktable app can be opened from here (a browser on Android, not in
+ *  local mode), the link for some photos, what to do on the tap and the note shown when the app didn't open. */
+export function usePhoneEdit() {
   const s = useStore()
   const [missing, setMissing] = useState(false)
   const timer = useRef<number>()
@@ -27,24 +27,34 @@ export function EditOnPhone({ ids, start, series, title, version, className = 'b
     document.addEventListener('visibilitychange', h)
     return () => { document.removeEventListener('visibilitychange', h); window.clearTimeout(timer.current) }
   }, [])
-  if (!isAndroidBrowser() || !s.status || s.isLocal) return null
-  const href = phoneEditLink({ origin: location.origin, ids, start, series, title, version })
+  const available = isAndroidBrowser() && !!s.status && !s.isLocal
+  const link = (o: { ids: number[]; start: number; series?: number | null; title?: string | null; version?: number | null }) =>
+    phoneEditLink({ origin: location.origin, ...o })
   const tapped = () => {
     setMissing(false)
     window.clearTimeout(timer.current)
     if (inShell()) return
     timer.current = window.setTimeout(() => { if (!document.hidden) setMissing(true) }, 1800)
   }
+  const note = missing && (
+    <div className="toast row" role="status" style={{ gap: 10, top: 'calc(70px + env(safe-area-inset-top))', bottom: 'auto' }}>
+      <span className="grow">The darktable app didn't open. Not on this phone yet? <a href="/android-app.html" style={{ color: 'inherit', fontWeight: 600 }}>How to get it</a></span>
+      <button className="btn ghost tiny" style={{ color: 'inherit' }} aria-label="Close" onClick={() => setMissing(false)}>×</button>
+    </div>
+  )
+  return { available, link, tapped, note }
+}
+
+export function EditOnPhone({ ids, start, series, title, version, className = 'btn big', label = 'Edit on this phone' }: {
+  ids: number[]; start: number; series?: number | null; title?: string | null; version?: number | null; className?: string; label?: string
+}) {
+  const ph = usePhoneEdit()
+  if (!ph.available) return null
   return (
     <>
-      <a className={className} href={href} onClick={tapped}
+      <a className={className} href={ph.link({ ids, start, series, title, version })} onClick={ph.tapped}
         style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' }}>{label}</a>
-      {missing && (
-        <div className="toast row" role="status" style={{ gap: 10, top: 'calc(70px + env(safe-area-inset-top))', bottom: 'auto' }}>
-          <span className="grow">The darktable app didn't open. Not on this phone yet? <a href="/android-app.html" style={{ color: 'inherit', fontWeight: 600 }}>How to get it</a></span>
-          <button className="btn ghost tiny" style={{ color: 'inherit' }} aria-label="Close" onClick={() => setMissing(false)}>×</button>
-        </div>
-      )}
+      {ph.note}
     </>
   )
 }
