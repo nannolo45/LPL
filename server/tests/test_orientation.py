@@ -56,6 +56,11 @@ def test_unturned_render():
 @pytest.fixture()
 def turned(client):
     """Photo 1 made a portrait camera JPEG for the test (orientation 6, sensor 120 x 80); put back afterwards."""
+    import time
+    for _ in range(200):  # the scan's own previews are made in the background: let them finish first
+        if not scanner.status.get("previews_pending"):
+            break
+        time.sleep(0.05)
     c = db.conn()
     old = c.execute("SELECT width, height, orientation, preview_state, preview_ver FROM photos WHERE id=1").fetchone()
     t, l = media.preview_paths(1, 0)
