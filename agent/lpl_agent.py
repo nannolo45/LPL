@@ -180,8 +180,13 @@ class Cancelled(Exception):
 class Server:
     def __init__(self, cfg: dict):
         self.base = cfg["server"].rstrip("/")
-        self.headers = {"x-lpl-token": cfg["password"]} if cfg.get("password") else {}
-        self.current = None  # (response, tag) of the download under way, for interrupt()
+        self.set_key(cfg)
+        self.current = None
+
+    def set_key(self, cfg: dict) -> None:
+        """This PC's own key (R7) when it has one, else the shared password."""
+        key = cfg.get("token") or cfg.get("password")
+        self.headers = {"x-lpl-token": key} if key else {}  # (response, tag) of the download under way, for interrupt()
 
     def _req(self, method, path, data=None, ctype=None, timeout=30):
         h = dict(self.headers)
@@ -823,7 +828,7 @@ def _local_env(cfg: dict, port: int) -> dict:
                 break
     env = {
         "LPL_MODE": "local", "DATA_DIR": str(data_dir() / "local-library"), "HOST": "127.0.0.1", "PORT": str(port),
-        "LPL_NAS_URL": cfg.get("server", ""), "LPL_NAS_PASSWORD": cfg.get("password", ""),
+        "LPL_NAS_URL": cfg.get("server", ""), "LPL_NAS_PASSWORD": cfg.get("token") or cfg.get("password", ""),
         "LPL_DARKTABLE": cfg.get("darktable") or find_darktable(), "LPL_DT_LIBRARY": str(data_dir() / "darktable-working-set.db"),
         "LPL_BRIDGE_DIR": str(BRIDGE), "SCAN_INTERVAL": "120", "WEB_DIR": str(web), "LPL_PASSWORD": "",
     }
@@ -2392,6 +2397,52 @@ class Agent:
                     self.sync(pid)
         self.bridge.flush()
 
+    # --- per-device key (R7, docs/device-tokens-upload-id.md)
+    def pair_if_due(self) -> bool:
+        """Has a password and no key yet, and the server can give keys: ask for this PC's own key, keep it in the
+        config and delete the password from the config file. The key is never logged (its id is)."""
+        if not self.cfg.get("password") or self.cfg.get("token") or "device_tokens" not in (self.server_caps or []):
+            return False
+        try:
+            r = self.srv.json("POST", "/api/agents/pair", {"agent": self.cfg["id"], "name": self.cfg.get("name", "")})
+        except Exception as e:
+            log.warning("could not get a key of its own from LPL (keeps using the password): %s", e)
+            return False
+        tok = r.get("token")
+        if not isinstance(tok, str) or not tok:
+            return False
+        self.cfg["token"], self.cfg["token_id"] = tok, r.get("token_id")
+        self.cfg.pop("password", None)
+        save_config(self.cfg)
+        self.srv.set_key(self.cfg)
+        log.info("this PC now signs in to LPL with its own key (token %s); the password was removed from %s",
+                 r.get("token_id"), config_path())
+        return True
+
+    def key_refused(self) -> None:
+        """LPL answered 401 to this PC's own key: it was revoked on the Devices page. In a terminal: ask for the
+        password as the setup does, and get a new key with it. As a service (no terminal): stop with a clear message
+        (the log; the Devices page shows that the revoked key was still tried)."""
+        tid = self.cfg.get("token_id")
+        log.error("LPL refused this PC's key (token %s): it was revoked on the Devices page", tid)
+        self.cfg.pop("token", None)
+        self.cfg.pop("token_id", None)
+        save_config(self.cfg)
+        pw = ""
+        if sys.stdin and sys.stdin.isatty():
+            import getpass
+            pw = getpass.getpass("This PC's key for LightPhotoLibrary was revoked. Password (empty to stop): ").strip()
+        if pw:
+            self.cfg["password"] = pw
+            save_config(self.cfg)
+            self.srv.set_key(self.cfg)
+            return
+        self.srv.set_key(self.cfg)
+        self.message = ("This PC's key was revoked in LightPhotoLibrary (Devices page). The agent stopped: run its setup "
+                        "again (lpl_agent --setup) and give the password.")
+        log.error(self.message)
+        self.quit.set()
+
     # --- main loop
     def worker(self):
         while True:
@@ -2410,9 +2461,17 @@ class Agent:
                 r = self.srv.json("POST", "/api/agents/heartbeat", self.heartbeat_body(), timeout=15)
                 self.take(r)
                 self.confirm_ended()
+                self.pair_if_due()
                 backoff = self.cfg.get("poll_seconds", 2)
                 if self.message.startswith("Server unreachable"):
                     self.message = ""
+            except urllib.error.HTTPError as e:
+                if e.code == 401 and self.cfg.get("token"):
+                    self.key_refused()
+                    continue
+                self.message = "Server unreachable: %s" % e
+                log.warning(self.message)
+                backoff = min(30, backoff * 2)
             except Exception as e:
                 self.message = "Server unreachable: %s" % e
                 log.warning(self.message)
@@ -2468,9 +2527,11 @@ def setup(cfg: dict) -> None:
     if v:
         cfg["server"] = normalize_server(v)
         print("Using %s" % cfg["server"])
-    v = input("Password (empty if none) [%s]: " % ("*****" if cfg["password"] else "")).strip()
+    v = input("Password (empty if none) [%s]: " % ("*****" if cfg.get("password") or cfg.get("token") else "")).strip()
     if v:
         cfg["password"] = v
+        cfg.pop("token", None)  # a new password: the agent gets a new key of its own with it at its next start
+        cfg.pop("token_id", None)
     v = input("Name of this PC [%s]: " % cfg["name"]).strip()
     if v:
         cfg["name"] = v
@@ -2582,7 +2643,7 @@ def main():
     if a.selftest:
         sys.exit(selftest(cfg))
     if a.status:
-        print(json.dumps({"config": {k: v for k, v in cfg.items() if k != "password"}, "config_file": str(config_path()),
+        print(json.dumps({"config": {k: v for k, v in cfg.items() if k not in ("password", "token")}, "config_file": str(config_path()),
                           "data": str(data_dir()), "darktable": cfg.get("darktable") or find_darktable(),
                           "state": Agent(cfg).state()}, indent=2))
         return
