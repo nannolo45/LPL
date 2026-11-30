@@ -29,3 +29,21 @@ Phone layout only unless a fix is shared code.
 Acceptance: `cd web && npm test && npm run build`; rendered check extended (picker lists the agents by name only, no extra "This phone" row, tabs bar,
 overview menu + undo, narrow 320/360 px rating row, rotated JPEG upright); screenshots in `docs/shots/phone-fixes-1/`;
 server tests green if the server changed (`cd server && python -m pytest -q`); Docker and Windows agent runs green.
+
+## As built (branch `phone-fixes-1`)
+- Fix 1: `web/src/phonephoto.ts` `editChoices` / `defaultEditTarget`; `PhonePhoto.tsx` `DeviceSheet`, `EditButton`. The old
+  stored value `phone` in `lpl.phone.editTarget` is ignored. The selection bar's "This phone" button and "Edit this
+  version on this phone" (Versions) are unchanged hand-off links.
+- Fix 2: `server/lpl/media.py` (`upright`, `_rotate` for all 8 orientations, exiftool's value when Pillow reads no tag),
+  `api.py` `put_preview` (uploaded renders: own tag applied; a render with the sensor's shape on a photo whose
+  orientation turns it is turned), `scanner.py` `fix_sideways_previews` (once per library, setting
+  `previews_upright_v1`: sideways previews are deleted and made again from the original; a version's own sideways
+  preview is deleted and the photo's shows until that version is rendered again). CSS `img { image-orientation:
+  from-image }`. Tests: `server/tests/test_orientation.py`.
+- Fix 3: `.pp-rate` sizes with `clamp()`; one line from 320 px, wraps rather than clips below that.
+- Fix 4: `Mobile.tsx` bar item "Tabs" + `.mtabs-n` pill; the overview leaves the bar visible (`--mtabs-h`), "Tabs" selected
+  while it is open; tapping another bar item closes it.
+- Fix 5: `PhoneTabs.tsx` ⋮ menu (Close other tabs, New tab), confirm via `useAsk`, Undo snackbar 6 s; `store.tsx`
+  `closeTabs` / `reopenTabs` (also fixes "Close others" closing only one tab: each `closeTab` call saw the same list);
+  pure parts `closeTabsIn` / `reopenTabsIn` / `pickPhoneTabs` in `phonetabs.ts`, tested in `tests/phone.test.ts`.
+- Rendered check: `python web/tests/phone-fixes-1-check.py <python> docs/shots/phone-fixes-1`.

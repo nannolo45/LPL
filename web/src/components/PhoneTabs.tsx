@@ -3,14 +3,15 @@
 // and the strip of tab names above the bottom bar (Settings › Layout & views › where open tabs show).
 import { useEffect, useRef, useState } from 'react'
 import { api, Photo } from '../api'
-import { useStore, WTab } from '../store'
+import { ClosedTabSet, useStore, WTab } from '../store'
 import { useBackLayer } from '../back'
 import { phoneSpot, phoneTabKey } from '../phonetabs'
 import { activeFilters, isListType, Layout, LayoutPage, pageLayout } from '../phonelayout'
-import { copyPhoneTab, getPhoneTab, prunePhoneTabs, usePhoneLayout } from '../phonestate'
+import { copyPhoneTab, getPhoneTab, keepPhoneTabs, prunePhoneTabs, restorePhoneTabs, usePhoneLayout } from '../phonestate'
 import { tabTitle } from './Tabs'
 import { Thumb } from './Library'
-import { IC } from './PhoneLibrary'
+import { IC, MenuSheet } from './PhoneLibrary'
+import { useAsk } from './Ask'
 
 const LNAME: Record<Layout, string> = { grid: 'grid', justified: 'justified', list: 'list', compact: 'compact list' }
 
@@ -57,7 +58,43 @@ export function TabsOverview({ onClose }: { onClose: () => void }) {
   const [menu, setMenu] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const timer = useRef(0), longed = useRef(false)
-  useEffect(() => { prunePhoneTabs(s.tabs.map(t => t.id)) }, [s.tabs.length])
+  const [more, setMore] = useState(false)
+  // the bottom bar stays visible under the overview (its "Tabs" item shows as selected)
+  const [barH, setBarH] = useState(0)
+  useEffect(() => {
+    const m = () => setBarH(Math.round(document.querySelector('.mtabs')?.getBoundingClientRect().height || 0))
+    m(); window.addEventListener('resize', m)
+    return () => window.removeEventListener('resize', m)
+  }, [])
+  const [askEl, ask] = useAsk()
+  // fix 5 (docs/phone-fixes-1.md): closing shows Undo for about 6 s; Undo brings the tabs back with their state
+  const [undo, setUndo] = useState<{ c: ClosedTabSet; phone: ReturnType<typeof keepPhoneTabs>; text: string } | null>(null)
+  const undoTimer = useRef(0)
+  useEffect(() => () => window.clearTimeout(undoTimer.current), [])
+  useEffect(() => { if (!undo) prunePhoneTabs(s.tabs.map(t => t.id)) }, [s.tabs.length, !!undo])
+  const close = (ids: string[]) => {
+    const phone = keepPhoneTabs(ids)
+    const c = s.closeTabs(ids)
+    if (!c) return
+    const n = c.tabs.length
+    setUndo({ c, phone, text: n === 1 ? `Closed “${c.tabs[0].title || tabTitle(c.tabs[0], s.series, s.seriesFolders)}”` : `Closed ${n} tabs` })
+    window.clearTimeout(undoTimer.current)
+    undoTimer.current = window.setTimeout(() => setUndo(null), 6000)
+  }
+  const reopen = () => {
+    if (!undo) return
+    window.clearTimeout(undoTimer.current)
+    restorePhoneTabs(undo.phone)
+    s.reopenTabs(undo.c)
+    setUndo(null)
+  }
+  const closeOthers = async () => {
+    const others = tabs.filter(t => t.id !== s.activeTab)
+    if (!others.length) return
+    const n = others.length
+    const ok = await ask({ title: `Close ${n} other tab${n > 1 ? 's' : ''}?`, text: 'Only the open tab stays. Undo brings them back for a few seconds.', ok: 'Close', danger: true })
+    if (ok != null) close(others.map(t => t.id))
+  }
   const press = (id: string) => ({
     onPointerDown: () => { longed.current = false; window.clearTimeout(timer.current); timer.current = window.setTimeout(() => { longed.current = true; setMenu(id) }, 480) },
     onPointerUp: () => window.clearTimeout(timer.current), onPointerCancel: () => window.clearTimeout(timer.current),
@@ -66,12 +103,12 @@ export function TabsOverview({ onClose }: { onClose: () => void }) {
   })
   const duplicate = (t: WTab) => { copyPhoneTab(t.id, s.newTab(t.st, (t.title || tabTitle(t, s.series, s.seriesFolders)) + ' (copy)')) }
   return (
-    <div className="mfull" role="dialog" aria-label="Open tabs">
+    <div className="mfull mtabsover" role="dialog" aria-label="Open tabs" style={{ ['--mtabs-h' as string]: barH + 'px' }}>
       <div className="mhead">
         <div className="mhead-t"><span className="display">{tabs.length} tab{tabs.length > 1 ? 's' : ''}</span></div>
         <div className="mhead-r">
-          {tabs.length > 1 && <button className="btn big" onClick={() => tabs.filter(t => t.id !== s.activeTab).forEach(t => s.closeTab(t.id))}>Close others</button>}
           <button className="btn primary big" onClick={onClose}>Done</button>
+          <button className="iconbtn" aria-label="More options" aria-haspopup="menu" onClick={() => setMore(true)}>{IC.more}</button>
         </div>
       </div>
       <div className="scroll">
@@ -91,7 +128,7 @@ export function TabsOverview({ onClose }: { onClose: () => void }) {
                       onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setEditing(null) }} />
                   : <span className="mtabcard-n ellipsis">{title}</span>}
                 <span className="mtabcard-l ellipsis">{line(t)}</span>
-                {tabs.length > 1 && <button className="mtabcard-x" aria-label={`Close ${title}`} onClick={() => s.closeTab(t.id)}>{IC.close}</button>}
+                {tabs.length > 1 && <button className="mtabcard-x" aria-label={`Close ${title}`} onClick={() => close([t.id])}>{IC.close}</button>}
                 {menu === t.id && (
                   <div className="mtabcard-menu" role="menu">
                     <button role="menuitem" onClick={() => { setMenu(null); setEditing(t.id) }}>Rename</button>
@@ -110,6 +147,14 @@ export function TabsOverview({ onClose }: { onClose: () => void }) {
         </div>
         <p className="small muted" style={{ padding: '4px 16px 16px' }}>Press and hold a tab to rename or duplicate it. The same tabs as on the desktop in this browser.</p>
       </div>
+      {more && <MenuSheet items={[tabs.length > 1 ? ['Close other tabs', () => { void closeOthers() }] : null, ['New tab', () => { s.newTab(); onClose() }]]} onClose={() => setMore(false)} />}
+      {askEl}
+      {undo && (
+        <div className="toast row msnack" role="status">
+          <span className="grow ellipsis">{undo.text}</span>
+          <button className="btn ghost tiny msnack-undo" onClick={reopen}>Undo</button>
+        </div>
+      )}
     </div>
   )
 }

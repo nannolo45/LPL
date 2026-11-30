@@ -219,9 +219,11 @@ export function MobileApp() {
       )}
       {lay.tabsWhere === 'strip' && <TabsStrip onOverview={() => setTabsOpen(true)} />}
       <nav className="mtabs">
-        {barItems.map(([k, l, on, go]) => <button key={k} className={on ? 'on' : ''} aria-current={on ? 'page' : undefined} onClick={go}><i />{l}</button>)}
+        {barItems.map(([k, l, on, go]) => { const sel = on && !tabsOpen
+          return <button key={k} className={sel ? 'on' : ''} aria-current={sel ? 'page' : undefined} onClick={() => { setTabsOpen(false); go() }}><i />{l}</button> })}
         {lay.tabsWhere === 'bar' && (
-          <button className="mtabs-tabs" aria-label={`Tabs: ${s.tabs.length} open`} onClick={() => setTabsOpen(true)}><span className="sq">{s.tabs.length}</span>tabs</button>
+          <button className={'mtabs-tabs' + (tabsOpen ? ' on' : '')} aria-current={tabsOpen ? 'page' : undefined} aria-label={`Tabs: ${s.tabs.length} open`}
+            onClick={() => setTabsOpen(!tabsOpen)}><i /><span className="mtabs-l">Tabs<span className="mtabs-n" aria-hidden="true">{s.tabs.length}</span></span></button>
         )}
       </nav>
       {menu && <MenuSheet items={menuItems} onClose={() => setMenu(false)} />}
