@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Rendered check of the phone library (docs/phone-library-ui.md) in headless Chrome at 390 x 844 (Android Chrome user
 agent), with screenshots: grid at 3 and 6 per row, list, compact, justified, search open, a filter active, the ⋮ menu,
-the tabs overview, Settings › Layout & views, the Folders and Series headers; and the desktop (1400 x 900).
+the tabs overview, Settings › Layout & views, the Folders and Series headers; the follow-up of 30 Nov (grey devices dot, Folders tiles per row and tile info, Layout & views › Board with
+photo size, marks on photos and the tab's own board zoom); and the desktop (1400 x 900) with its Settings › Board.
 
 Optional, not part of `npm test`: needs the Python package `playwright` and Google Chrome. Run `npm run build` first.
 
@@ -90,6 +91,16 @@ def main(py: str, shots: Path) -> None:
             page.screenshot(path=str(shots / "desktop.png"))
             assert page.locator(".mview, .mperrow, .mtabs").count() == 0
             results.append("desktop: no phone toolbar, per-row control or bottom bar")
+            # desktop Settings: Board section as before (zoom and snap there), no Layout & views
+            page.get_by_label("Settings", exact=True).click()
+            dlg = page.get_by_role("dialog", name="Settings")
+            expect(dlg.get_by_text("Zoom a board opens at")).to_be_visible()
+            expect(dlg.get_by_text("Snap to a grid")).to_be_visible()
+            assert dlg.get_by_text("Layout & views").count() == 0
+            page.screenshot(path=str(shots / "desktop-settings-board.png"))
+            page.keyboard.press("Escape")
+            page.goto(base + "/")
+            results.append("desktop Settings › Board unchanged (opening zoom, snap); no Layout & views")
             page.close()
             # ---- phone
             ctx = browser.new_context(viewport={"width": 390, "height": 844}, user_agent=PHONE_UA, is_mobile=True, has_touch=True, device_scale_factor=1)
@@ -103,6 +114,11 @@ def main(py: str, shots: Path) -> None:
 
             head = ph.locator(".mhead").first
             expect(head.locator(".display")).to_have_text("Library")
+            # follow-up: no device online (none has connected here) and nothing failing: a grey dot
+            dot = ph.locator(".devdot .dot")
+            expect(dot).to_have_count(1)
+            assert dot.get_attribute("data-dot") == "off", dot.get_attribute("class")
+            results.append("devices dot: grey while no device is online (%s)" % dot.evaluate("e => getComputedStyle(e).backgroundColor"))
             expect(head.locator(".mhead-sub")).to_contain_text("%d photos · all folders" % N)
             assert head.bounding_box()["height"] < 80, head.bounding_box()
             view = ph.locator(".mview")
@@ -172,10 +188,80 @@ def main(py: str, shots: Path) -> None:
             ph.locator(".mtabs button", has_text="Folders").click()
             expect(head.locator(".display")).to_have_text("Folders")
             shot("phone-folders")
+            # follow-up: Folders' tiles per row with the − n / row + control, and the tile info switch in Settings
+            ftiles = ph.locator(".ftiles")
+            expect(ftiles).to_have_attribute("data-per-row", "2")
+            expect(ph.locator(".mperrow span")).to_have_text("2 / row")
+            ph.get_by_label("More per row").click()
+            expect(ftiles).to_have_attribute("data-per-row", "3")
+            cols = ftiles.evaluate("e => getComputedStyle(e).gridTemplateColumns.split(' ').length")
+            assert cols == 3, cols
+            ph.get_by_label("More per row").click()
+            expect(ph.locator(".mperrow span")).to_have_text("4 / row")
+            expect(ph.get_by_label("More per row")).to_be_disabled()
+            shot("phone-folders-4")
+            ph.get_by_label("Fewer per row").click()
+            results.append("Folders: − n / row + changes tiles per row (2 → 4, 4 is the most upright; %d grid columns at 3)" % cols)
+            ph.get_by_label("More options").click()
+            ph.get_by_role("menuitem", name="Settings").click()
+            pg = ph.get_by_role("group", name="Page")
+            expect(pg.get_by_role("button", name="Folders")).to_have_attribute("aria-pressed", "true")
+            expect(ph.get_by_role("group", name="Tiles per row, upright").get_by_role("button")).to_have_count(4)
+            expect(ph.get_by_role("group", name="Tiles per row, sideways").get_by_role("button")).to_have_count(7)
+            expect(ph.locator(".ftile-info").first).to_be_visible()
+            ph.get_by_label("Photo count and dates on the tiles").uncheck()
+            shot("phone-settings-folders")
+            ph.get_by_role("button", name="Close").click()
+            expect(ph.locator(".ftile-info")).to_have_count(0)
+            expect(ftiles).to_have_attribute("data-per-row", "3")   # this tab's own value is kept
+            shot("phone-folders-no-info")
+            results.append("Settings from Folders opens Layout & views › Folders: tiles 1-4 upright, 2-8 sideways; count and dates off")
             ph.locator(".mtabs button", has_text="Series").click()
             expect(head.locator(".display")).to_have_text("Series")
             shot("phone-series")
             results.append("Folders and Series headers")
+            # follow-up: the board's layout settings live in Layout & views › Board (no Board section on the phone)
+            ph.get_by_label("More options").click()
+            ph.get_by_role("menuitem", name="Settings").click()
+            secs = ph.get_by_role("group", name="Settings sections")
+            expect(secs.get_by_role("button", name="Board")).to_have_count(0)
+            ph.get_by_role("group", name="Page").get_by_role("button", name="Board").click()
+            ph.get_by_role("group", name="Photo size").get_by_role("button", name="Large").click()
+            for lab in ("File name", "Stars", "Colour labels"):
+                ph.get_by_label(lab, exact=True).check()
+            expect(ph.get_by_label("Snap to a grid")).to_be_visible()
+            expect(ph.get_by_text("More board settings")).to_be_visible()
+            expect(ph.get_by_text("Double-tap on a photo")).to_be_visible()
+            expect(ph.get_by_text("Zoom a board opens at", exact=True)).to_have_count(0)   # replaced by the photo size
+            shot("phone-settings-board")
+            ph.get_by_role("button", name="Close").click()
+            results.append("Settings › Layout & views › Board: photo size Large, file names, stars, labels; snap and the old board settings there")
+            ph.locator(".card").filter(has_text="Harbour walk").get_by_role("button", name="Board").click()
+            expect(ph.locator(".bitem").first).to_be_visible(timeout=10000)
+            zp = ph.locator(".bzoom .zpct")
+            expect(zp).to_have_text("80%")
+            w = max(b["width"] for b in (ph.locator(".bitem").nth(i).bounding_box() for i in range(ph.locator(".bitem").count())))
+            assert abs(w - 120) < 2, w   # a 3:2 photo is 150 board px wide: 120 px at 80 %
+            expect(ph.locator(".bitem .bname").first).to_be_visible()
+            nm = ph.locator(".bitem .bmarks").count()
+            assert nm >= 1, nm
+            fs = ph.locator(".bitem .bname").first.evaluate("e => e.getBoundingClientRect().height")
+            shot("phone-board-marks")
+            results.append("board opens at 80 %%: photos %d px wide; names on every photo, stars / labels on %d (name bar %.0f px high on screen)" % (w, nm, fs))
+            ph.get_by_label("Zoom in").click()
+            z2 = zp.inner_text()
+            ph.get_by_label("Back to all series").click()
+            ph.locator(".card").filter(has_text="Harbour walk").get_by_role("button", name="Board").click()
+            expect(ph.locator(".bitem").first).to_be_visible(timeout=10000)
+            expect(zp).to_have_text(z2)
+            ph.get_by_label("More options").click()
+            ph.get_by_role("menuitem", name="Settings").click()
+            expect(ph.get_by_role("group", name="Page").get_by_role("button", name="Board")).to_have_attribute("aria-pressed", "true")
+            ph.get_by_role("group", name="Photo size").get_by_role("button", name="Small").click()
+            ph.get_by_role("button", name="Close").click()
+            expect(zp).to_have_text(z2)   # this tab keeps its own
+            results.append("the tab remembers its board zoom (%s after Zoom in, also after Settings' photo size changed); Settings from a board opens Layout & views › Board" % z2)
+            ph.get_by_label("Back to all series").click()
             # settings: Back closes it
             ph.get_by_label("More options").click()
             ph.get_by_role("menuitem", name="Settings").click()

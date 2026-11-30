@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The phone layout shows the same tabs as the desktop; this says where on the phone a tab's view is shown.
 import type { View } from './store'
-import { clampPerRow, type Layout } from './phonelayout.ts'
+import { clampPerRow, clampTiles, clampZoom, type Layout } from './phonelayout.ts'
 
 export type PhoneTab = 'lib' | 'folders' | 'series'
 
@@ -26,7 +26,8 @@ export function phoneSpot(view: View, boardSeries: number | null): { tab: PhoneT
 // grid's scroll position, per tab and page (key "<tab id>/<page>"), in localStorage "lpl.phone.tabs". Values left
 // out follow the page's default.
 
-export interface PhoneTabState { layout?: Layout; perRowUp?: number; perRowSide?: number; scroll?: number }
+// Folders (page "folders-tiles"): tilesUp / tilesSide, the tiles per row. Board (page "board"): zoom, its photo size.
+export interface PhoneTabState { layout?: Layout; perRowUp?: number; perRowSide?: number; scroll?: number; tilesUp?: number; tilesSide?: number; zoom?: number }
 export type PhoneTabs = Record<string, PhoneTabState>
 
 const LAYOUTS: Layout[] = ['grid', 'justified', 'list', 'compact']
@@ -36,6 +37,9 @@ export function cleanPhoneTab(v: any): PhoneTabState {
   if (LAYOUTS.includes(v.layout)) o.layout = v.layout
   if (v.perRowUp != null) o.perRowUp = clampPerRow(v.perRowUp, 'up')
   if (v.perRowSide != null) o.perRowSide = clampPerRow(v.perRowSide, 'side')
+  if (v.tilesUp != null) o.tilesUp = clampTiles(v.tilesUp, 'up')
+  if (v.tilesSide != null) o.tilesSide = clampTiles(v.tilesSide, 'side')
+  if (v.zoom != null) o.zoom = clampZoom(v.zoom)
   if (typeof v.scroll === 'number' && v.scroll >= 0 && Number.isFinite(v.scroll)) o.scroll = Math.round(v.scroll)
   return o
 }

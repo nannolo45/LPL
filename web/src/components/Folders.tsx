@@ -22,7 +22,9 @@ const parentOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')
 // how far each folder's tiles were scrolled, per tab: going back up, or coming back to Folders, resumes there
 const folderScroll = new Map<string, number>()
 
-export function FoldersView() {
+/** tiles: the phone's tiles per row and whether a tile shows its photo count and dates (Settings › Layout & views
+ *  › Folders); the desktop leaves it out and is unchanged. */
+export function FoldersView({ tiles: tl }: { tiles?: { perRow: number; info: boolean } } = {}) {
   const s = useStore()
   const [all, setAll] = useState<Folder[]>(() => readCached()?.folders || [])
   const [excluded, setExcluded] = useState<string[]>(() => readCached()?.excluded || [])
@@ -186,7 +188,7 @@ export function FoldersView() {
           <button className="btn primary" onClick={openPicked}>Show {picked.length === 1 ? 'its' : 'their'} photos</button>
         </div>
       )}
-      <div className="ftiles" ref={tiles} onClick={e => { if (e.target === e.currentTarget) setPicked([]) }}>
+      <div className={'ftiles' + (tl ? ' n' + tl.perRow : '')} ref={tiles} style={tl ? { gridTemplateColumns: `repeat(${tl.perRow}, minmax(0, 1fr))` } : undefined} data-per-row={tl?.perRow} onClick={e => { if (e.target === e.currentTarget) setPicked([]) }}>
         {children.map(f => {
           const hasKids = all.some(x => parentOf(x.path) === f.path && x.path !== f.path)
           return (
@@ -212,8 +214,8 @@ export function FoldersView() {
                     <button onClick={() => { setMenu(null); exclude(f.path, true) }}>Leave out of the library…</button>
                   </div>
                 )}
-                <span className="small muted">{f.count} photos · {f.edited} edited{hasKids ? ' · has subfolders' : ''}</span>
-                <span className="tiny muted">{range(f)}</span>
+                {(!tl || tl.info) && <span className="small muted ftile-info">{f.count} photos · {f.edited} edited{hasKids ? ' · has subfolders' : ''}</span>}
+                {(!tl || tl.info) && <span className="tiny muted ftile-info">{range(f)}</span>}
               </div>
             </div>
           )

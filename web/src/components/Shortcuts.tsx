@@ -11,12 +11,14 @@ import { AutotagSettingsPanel } from './Autotag'
 
 const pretty = (k: string) => k.replace('ArrowRight', '→').replace('ArrowLeft', '←').replace('ArrowUp', '↑').replace('ArrowDown', '↓')
 
-export type SettingsSection = 'board' | 'keys' | 'devices' | 'autotag' | 'layout'  // layout: phone only
+export type SettingsSection = 'board' | 'keys' | 'devices' | 'autotag' | 'layout' | 'layout-folders'  // layout: phone only
 
 /** Settings: board options and keyboard shortcuts, saved in the library so every PC (and the phone) gets them. */
 export function SettingsDialog({ onClose, section = 'board' }: { onClose: () => void; section?: SettingsSection }) {
   const s = useStore()
-  const [sec, setSec] = useState<SettingsSection>(s.isMobile ? (section === 'keys' ? 'board' : section) : (section === 'layout' ? 'board' : section))  // (no keyboard on the phone)
+  // the phone has no keyboard, and its board settings are in Layout & views › Board (follow-up, 30 Nov)
+  const [sec, setSec] = useState<SettingsSection>(s.isMobile ? (section === 'keys' ? 'layout' : section) : (section === 'layout' || section === 'layout-folders' ? 'board' : section))
+  const layoutStart = section === 'board' ? 'board' : section === 'layout-folders' ? 'folders' : undefined
   const [rec, setRec] = useState<string | null>(null)   // shortcut waiting for a key
   const [note, setNote] = useState('')
   useBackLayer(s.isMobile, onClose)  // the phone's Back closes it
@@ -66,13 +68,13 @@ export function SettingsDialog({ onClose, section = 'board' }: { onClose: () => 
           <div className="settings-main">
             {s.isMobile && (
               <div className="seg" role="group" aria-label="Settings sections" style={{ marginBottom: 10 }}>
-                <button className={sec === 'layout' ? 'on' : ''} aria-pressed={sec === 'layout'} onClick={() => setSec('layout')}>Layout &amp; views</button>
-                <button className={sec === 'board' ? 'on' : ''} aria-pressed={sec === 'board'} onClick={() => setSec('board')}>Board</button>
+                <button className={sec !== 'devices' && sec !== 'autotag' ? 'on' : ''} aria-pressed={sec !== 'devices' && sec !== 'autotag'} onClick={() => setSec('layout')}>Layout &amp; views</button>
                 <button className={sec === 'devices' ? 'on' : ''} aria-pressed={sec === 'devices'} onClick={() => setSec('devices')}>Devices &amp; library</button>
                 <button className={sec === 'autotag' ? 'on' : ''} aria-pressed={sec === 'autotag'} onClick={() => setSec('autotag')}>Auto-tagging</button>
               </div>
             )}
-            {sec === 'layout' ? <PhoneLayoutSettings /> : sec === 'board' ? <BoardSettings phone={s.isMobile} /> : sec === 'devices' ? <DevicesSettings /> : sec === 'autotag' ? <AutotagSettingsPanel /> : <ShortcutsPanel rec={rec} setRec={setRec} note={note} />}
+            {s.isMobile && (sec === 'layout' || sec === 'layout-folders' || sec === 'board') ? <PhoneLayoutSettings start={layoutStart} boardSettings={<BoardSettings phone inLayout />} />
+              : sec === 'board' ? <BoardSettings phone={s.isMobile} /> : sec === 'devices' ? <DevicesSettings /> : sec === 'autotag' ? <AutotagSettingsPanel /> : <ShortcutsPanel rec={rec} setRec={setRec} note={note} />}
           </div>
         </div>
       </div>
@@ -108,7 +110,9 @@ function Choice<K extends keyof Settings>({ k, label, help, options }: { k: K; l
   )
 }
 
-function BoardSettings({ phone }: { phone: boolean }) {
+/** inLayout: shown in the phone's Settings › Layout & views › Board, which has the photo size (the opening zoom)
+ *  and snap to grid itself. */
+function BoardSettings({ phone, inLayout = false }: { phone: boolean; inLayout?: boolean }) {
   const st = useSettings()
   return (
     <div className="col" style={{ gap: 4 }}>
@@ -119,7 +123,7 @@ function BoardSettings({ phone }: { phone: boolean }) {
       <span className="caps" style={{ marginTop: 10 }}>Photos and notes</span>
       <Choice k="boardPhotoDouble" label={phone ? 'Double-tap on a photo' : 'Double-click on a photo'} options={[['darktable', 'Edit in darktable'], ['fullscreen', 'Full screen'], ['large', 'Open large']]} />
       <Choice k="boardNumbers" label="Reading-order numbers on photos" options={[[true, 'Show'], [false, 'Hide']]} />
-      <Choice k="boardSnap" label="Snap to a grid" help="Photos, notes and frames land on a 20 px grid when you let go." options={[[false, 'Off'], [true, 'On']]} />
+      {!inLayout && <Choice k="boardSnap" label="Snap to a grid" help="Photos, notes and frames land on a 20 px grid when you let go." options={[[false, 'Off'], [true, 'On']]} />}
       <div className="setrow">
         <span className="small">Colour of new notes</span>
         <div className="row" style={{ gap: 6 }}>
@@ -132,14 +136,14 @@ function BoardSettings({ phone }: { phone: boolean }) {
           {FRAME_COLORS.map(([c, n]) => <button key={n} className={'swatch' + (c ? '' : ' none') + (st.boardFrameColor === c ? ' on' : '')} style={{ background: c || 'transparent' }} title={n} aria-label={`Frame colour ${n}`} aria-pressed={st.boardFrameColor === c} onClick={() => setSetting('boardFrameColor', c)} />)}
         </div>
       </div>
-      <div className="setrow">
+      {!inLayout && <div className="setrow">
         <div className="col" style={{ gap: 2 }}><span className="small">Zoom a board opens at</span><span className="tiny muted">{phone ? 'On the phone.' : 'On computers and tablets; the phone has its own.'}</span></div>
         <div className="row" style={{ gap: 8 }}>
           <input type="range" min={20} max={200} step={10} value={phone ? st.boardZoomPhone : st.boardZoom} style={{ accentColor: '#E8A33D', width: 140 }} aria-label="Opening zoom"
             onChange={e => setSetting(phone ? 'boardZoomPhone' : 'boardZoom', +e.target.value)} />
           <span className="small" style={{ width: 40 }}>{phone ? st.boardZoomPhone : st.boardZoom}%</span>
         </div>
-      </div>
+      </div>}
       <div className="row" style={{ marginTop: 10 }}>
         <span className="tiny muted grow">Saved in the library, so every PC and the phone get the same.</span>
         <button className="btn ghost" onClick={() => resetSettings(Object.keys(DEFAULT_SETTINGS).filter(k => k.startsWith('board')) as (keyof Settings)[])}>Reset board settings</button>
