@@ -4,14 +4,14 @@ Owner's report from his phone (photo page, device picker, tabs overview). Branch
 Phone layout only unless a fix is shared code.
 
 1. **"This phone" listed twice in the device picker.** The darktable app on this phone is also an LPL agent (named
-   e.g. "Phone"), so it appears again as "Phone · app not open · offline". The picker must show this phone once:
-   - Work out which agent is this phone. Use what exists: the hand-off back from the app, the LPL shell (it can know the
-     darktable app's install id if the app shares it), or the agent id stored the first time a hand-off to "this phone"
-     is checked out by an agent of kind phone. Store it in this browser.
-   - When known: hide that agent from the list and show its name on the first row ("This phone · Phone — the darktable
-     app"). When unknown and exactly one phone agent exists while on a phone: ask once in the picker, small text
-     "Is “Phone” this phone? yes / no".
-   - Other phones stay listed after the PCs.
+   e.g. "Phone"), so it appeared again as "Phone · app not open · offline". *Changed by the owner (30 Nov):* no
+   synthetic "This phone" row and no detection of which agent is this phone (no "Is “Phone” this phone?" question).
+   The picker simply lists the devices LPL knows (agents connected now or in the past) by their names, with
+   online / offline, nothing else; the phone's darktable app is one of them. PCs first, then phones.
+   - Choosing a phone-kind agent queues the job for that agent, like any device. On a browser on Android the status
+     under the button also offers "Open the darktable app" (the existing hand-off link), which the user taps if that
+     phone is this one; LPL does not guess the phone's identity.
+   - Default choice: the last one used (picked in the picker, else the device used last on this browser).
 2. **Photos shown sideways.** Portrait JPEGs (e.g. a Nikon COOLPIX file with an EXIF orientation tag) appear rotated on
    the photo page and in the tabs overview mosaic (and probably thumbnails). Respect EXIF orientation everywhere a
    preview is made or shown (server-side preview generation: apply the orientation when creating previews/thumbnails
@@ -26,6 +26,6 @@ Phone layout only unless a fix is shared code.
    ⋮ menu of the overview, with a confirm ("Close 2 other tabs?"). Closing any tab (× or close others) shows an
    **Undo** snackbar for ~6 s that restores the tab(s) with their state. Done stays as the primary button.
 
-Acceptance: `cd web && npm test && npm run build`; rendered check extended (picker shows this phone once, tabs bar,
+Acceptance: `cd web && npm test && npm run build`; rendered check extended (picker lists the agents by name only, no extra "This phone" row, tabs bar,
 overview menu + undo, narrow 320/360 px rating row, rotated JPEG upright); screenshots in `docs/shots/phone-fixes-1/`;
 server tests green if the server changed (`cd server && python -m pytest -q`); Docker and Windows agent runs green.

@@ -1,44 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The phone's photo page (docs/phone-photo-page.md): where "Edit in darktable" opens (this phone's darktable app
-// or a PC agent), the star toggle, the swipe between photos and the one-line summaries of the folded sections.
+// The phone's photo page (docs/phone-photo-page.md): where "Edit in darktable" opens (one of the agents: a PC
+// or the darktable phone app), the star toggle, the swipe between photos and the one-line summaries of the folded sections.
 // Pure parts are tested in tests/phonephoto.test.ts. Stored in this browser only, like the rest of the phone's UI:
 // localStorage "lpl.phone.editTarget" (the chosen device) and "lpl.phone.photoSections" (which sections are open).
 import type { Agent, Photo } from './api'
 import { agentLabel, isPhoneAgent } from './devices.ts'
 import { exifLine, fmtDay, leaf } from './fields.ts'
 
-/** Where "Edit in darktable" opens: this phone's darktable app, or a device (agent) by id. */
-export type EditTarget = { kind: 'phone' } | { kind: 'agent'; id: string }
-export const PHONE_TARGET = 'phone'  // as stored
-export type EditChoice = { key: string; label: string; online: boolean; phone: boolean; here: boolean }
+/** A device "Edit in darktable" can open on: an LPL agent (a PC agent or the darktable phone app), by id. */
+export type EditChoice = { key: string; label: string; online: boolean; phone: boolean }
 type A = Pick<Agent, 'id' | 'name' | 'os' | 'online'> & { last_seen?: number }
 
-/** The devices the picker lists: this phone first (only when its darktable app can be opened from here), then the
- *  PC agents (online ones first), then other phones running the darktable app. */
-export function editChoices(agents: A[], phoneApp: boolean): EditChoice[] {
-  const out: EditChoice[] = phoneApp ? [{ key: PHONE_TARGET, label: 'this phone', online: true, phone: true, here: true }] : []
+/** The devices the picker lists: every agent LPL knows (connected now or in the past), by its name: the PC agents
+ *  (online ones first), then the phones running the darktable app. No row of its own for "this phone": the phone's
+ *  darktable app is one of the agents (docs/phone-fixes-1.md fix 1). */
+export function editChoices(agents: A[]): EditChoice[] {
   const pcs = agents.filter(a => !isPhoneAgent(a)), phones = agents.filter(a => isPhoneAgent(a))
   const byOnline = (l: A[]) => [...l.filter(a => a.online), ...l.filter(a => !a.online)]
-  for (const a of [...byOnline(pcs), ...byOnline(phones)])
-    out.push({ key: a.id, label: agentLabel(a, agents), online: a.online, phone: isPhoneAgent(a), here: false })
-  return out
+  return [...byOnline(pcs), ...byOnline(phones)].map(a => ({ key: a.id, label: agentLabel(a, agents), online: a.online, phone: isPhoneAgent(a) }))
 }
 
-/** The device the button uses: the one chosen in the picker if it is still there; otherwise this phone when the
- *  app is available; otherwise the device used last on this browser (`lpl.editDevice`), the first online PC, any PC,
- *  any device. null when there is nothing to choose. */
-export function defaultEditTarget(agents: A[], phoneApp: boolean, chosen: string | null, lastUsed: string | null): string | null {
-  const ch = editChoices(agents, phoneApp)
-  if (chosen && ch.some(c => c.key === chosen)) return chosen
-  if (phoneApp) return PHONE_TARGET
-  const last = ch.find(c => c.key === lastUsed)
-  if (last) return last.key
-  return (ch.find(c => !c.phone && c.online) || ch.find(c => !c.phone) || ch[0])?.key ?? null
+/** The device the button uses: the last one used (chosen in the picker, or else "Edit in darktable" elsewhere on this
+ *  browser, `lpl.editDevice`) if it is still there; otherwise the first online PC, any PC, any device. null when there
+ *  is nothing to choose. */
+export function defaultEditTarget(agents: A[], chosen: string | null, lastUsed: string | null): string | null {
+  const ch = editChoices(agents)
+  const known = (k: string | null) => (k && ch.some(c => c.key === k) ? k : null)
+  return known(chosen) || known(lastUsed) || (ch.find(c => !c.phone && c.online) || ch.find(c => !c.phone) || ch[0])?.key || null
 }
 
 /** The button's second line. */
 export function editTargetLine(key: string | null, agents: A[]): string {
-  if (key === PHONE_TARGET) return 'on this phone'
   const a = agents.find(x => x.id === key)
   if (!a) return 'opens when a device connects'
   return 'on ' + agentLabel(a, agents) + (a.online ? '' : ' (offline)')
@@ -46,7 +38,6 @@ export function editTargetLine(key: string | null, agents: A[]): string {
 
 /** The short status under the button after a tap. */
 export function editStatus(key: string, agents: A[]): string {
-  if (key === PHONE_TARGET) return 'Opening in the darktable app…'
   const a = agents.find(x => x.id === key)
   const name = a ? agentLabel(a, agents) : key
   return a && a.online ? `Sent to ${name}` : `Queued for ${name}`

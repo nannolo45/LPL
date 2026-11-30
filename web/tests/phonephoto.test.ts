@@ -8,30 +8,29 @@ const pc = (id: string, name: string, online: boolean, last_seen = 0) => ({ id, 
 const app = (id: string, name: string, online: boolean) => ({ id, name, os: 'android', online, last_seen: 0 })
 const agents = [pc('d', 'Desktop', false, 5), pc('l', 'Laptop', true, 3), app('p', 'Pixel', true)]
 
-test('device choices: this phone first (only with the app), PCs online first, then other phones', () => {
-  assert.deepEqual(editChoices(agents, true).map(c => c.key), ['phone', 'l', 'd', 'p'])
-  assert.deepEqual(editChoices(agents, false).map(c => c.key), ['l', 'd', 'p'])
-  assert.equal(editChoices([], false).length, 0)
+test('device choices: every agent by name (no row of its own for this phone), PCs online first, then phones', () => {
+  assert.deepEqual(editChoices(agents).map(c => c.key), ['l', 'd', 'p'])
+  assert.deepEqual(editChoices(agents).map(c => c.label), ['Laptop', 'Desktop', 'Pixel'])
+  assert.equal(editChoices(agents).find(c => c.key === 'p')?.phone, true)
+  assert.equal(editChoices([]).length, 0)
 })
 
-test('device default: the remembered choice, else this phone, else last used, else first online PC', () => {
-  assert.equal(defaultEditTarget(agents, true, 'd', null), 'd')            // remembered
-  assert.equal(defaultEditTarget(agents, true, 'gone', null), 'phone')     // remembered device no longer there
-  assert.equal(defaultEditTarget(agents, false, 'phone', null), 'l')       // remembered "this phone", app not here
-  assert.equal(defaultEditTarget(agents, true, null, 'd'), 'phone')        // app available beats last used
-  assert.equal(defaultEditTarget(agents, false, null, 'd'), 'd')           // last used
-  assert.equal(defaultEditTarget(agents, false, null, null), 'l')          // first online PC
-  assert.equal(defaultEditTarget([pc('d', 'Desktop', false)], false, null, null), 'd')  // any PC
-  assert.equal(defaultEditTarget([app('p', 'Pixel', false)], false, null, null), 'p')
-  assert.equal(defaultEditTarget([], false, null, null), null)
+test('device default: the last one used (picker, then elsewhere on this browser), else the first online PC', () => {
+  assert.equal(defaultEditTarget(agents, 'p', 'd'), 'p')            // chosen in the picker
+  assert.equal(defaultEditTarget(agents, 'gone', 'd'), 'd')         // chosen device no longer there: last used
+  assert.equal(defaultEditTarget(agents, 'phone', null), 'l')       // the old "this phone" value is ignored
+  assert.equal(defaultEditTarget(agents, null, null), 'l')          // first online PC
+  assert.equal(defaultEditTarget([pc('d', 'Desktop', false)], null, null), 'd')  // any PC
+  assert.equal(defaultEditTarget([app('p', 'Pixel', false)], null, null), 'p')
+  assert.equal(defaultEditTarget([], null, null), null)
 })
 
 test('button line and status after a tap', () => {
-  assert.equal(editTargetLine('phone', agents), 'on this phone')
+  assert.equal(editTargetLine('p', agents), 'on Pixel')
   assert.equal(editTargetLine('l', agents), 'on Laptop')
   assert.equal(editTargetLine('d', agents), 'on Desktop (offline)')
   assert.equal(editTargetLine(null, agents), 'opens when a device connects')
-  assert.equal(editStatus('phone', agents), 'Opening in the darktable app…')
+  assert.equal(editStatus('p', agents), 'Sent to Pixel')
   assert.equal(editStatus('l', agents), 'Sent to Laptop')
   assert.equal(editStatus('d', agents), 'Queued for Desktop')
 })
