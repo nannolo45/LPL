@@ -1,13 +1,11 @@
 import { tray } from '../tray'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, coverUrl, Photo } from '../api'
 import { useStore } from '../store'
-import { exifLine, fmtDay } from '../fields'
 import { FilterPanel, SortPanel } from './Left'
-import { HideButton, RatingLabels, SeriesPicker, TagPanel, WhereLine } from './Inspector'
+import { HideButton, RatingLabels, SeriesPicker, TagPanel } from './Inspector'
 import { AutotagLine, AutotagMany } from './Autotag'
-import { LastEdit } from './EditRecord'
-import { photoShown, Thumb } from './Library'
+import { photoShown } from './Library'
 import { FoldersView } from './Folders'
 import { WorkView } from './Work'
 import { SeriesView } from './SeriesView'
@@ -17,8 +15,7 @@ import { useSeriesOps } from '../seriesops'
 import { DevicesIconPhone } from './DevicesIndicator'
 import { SettingsDialog, SettingsSection } from './Shortcuts'
 import { EditOnPhone, useListTitle } from './PhoneEdit'
-import { ExportsList } from './Exports'
-import { useVersionsFor, VersionBadge, VersionsStrip } from './Versions'
+import { PhonePhotoPage } from './PhonePhoto'
 import { selectionIds, takeDeepLink } from '../devices'
 import { useBackLayer } from '../back'
 import { phoneSpot } from '../phonetabs'
@@ -42,54 +39,6 @@ function Sheet({ onClose, title, children }: { onClose: () => void; title: strin
         {children}
       </div>
     </>
-  )
-}
-
-function PhotoPage({ id, onBack }: { id: number; onBack: () => void }) {
-  const s = useStore()
-  const idx = s.items.findIndex(p => p.id === id)
-  const [extra, setExtra] = useState<Photo | null>(null)
-  const list = useListTitle()
-  useEffect(() => { if (idx < 0) api.photo(id).then(setExtra).catch(() => {}) }, [id, idx])
-  const p = idx >= 0 ? s.items[idx] : extra
-  const vv = useVersionsFor(p ?? null)  // versions (R17): rating, labels and tags below are those of the version being viewed
-  if (!p) return null
-  const nav = (d: number) => { const n = s.items[idx + d]; if (n) s.setSel([n.id]) }
-  const openFull = () => s.setFullscreen(idx >= 0 ? { list: s.items, index: idx } : { list: [p], index: 0 })
-  return (
-    <div className="scroll" style={{ padding: 0 }}>
-      <div style={{ background: '#0f0f10', height: '42vh', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}
-        onClick={openFull} role="button" aria-label="View full screen">
-        <Thumb p={p} size="l" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-        <span className="fs-hint" aria-hidden="true">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
-        </span>
-      </div>
-      <div className="col" style={{ padding: 16, gap: 14 }}>
-        <div className="row">
-          <button className="btn big" disabled={idx <= 0} onClick={() => nav(-1)} aria-label="Previous">‹</button>
-          <div className="col grow" style={{ gap: 2 }}>
-            <b>{p.filename}</b>
-            <span className="small muted">{p.taken ? fmtDay(p.taken) + ' ' + p.taken.slice(11, 16) : ''} · {p.folder.split('/').pop()}</span>
-            <span className="small muted">{p.camera} · {exifLine(p)}</span>
-          </div>
-          <button className="btn big" disabled={idx < 0 || idx >= s.items.length - 1} onClick={() => nav(1)} aria-label="Next">›</button>
-        </div>
-        {vv.list && <VersionsStrip p={p} list={vv.list} n={vv.n} />}
-        <RatingLabels photos={[vv.view ?? p]} big version={vv.mv} />
-        <ExportsList p={p} />
-        <LastEdit p={p} />
-        <WhereLine id={p.id} />
-        <button className="btn primary big" onClick={() => s.editInDarktable([p.id])}>Edit in darktable</button>
-        <EditOnPhone ids={idx >= 0 ? s.items.map(x => x.id) : [p.id]} start={p.id} series={list.series} title={list.title} />
-        <span className="small muted" style={{ marginTop: -6 }}>Opens on one of your devices (or as soon as it's online). Ratings, labels and tags are saved to the XMP right away.</span>
-        <SeriesPicker ids={[p.id]} />
-        <TagPanel photos={[vv.view ?? p]} version={vv.mv} />
-        <AutotagLine id={p.id} />
-        <HideButton photos={[p]} big />
-        <button className="btn big" onClick={onBack}>Back to library</button>
-      </div>
-    </div>
   )
 }
 
@@ -144,6 +93,7 @@ export function MobileApp() {
   const [newSeries, setNewSeries] = useState(false)
   const [tree, setTree] = useState(false)  // the series tree, opened from the title of an open folder or series
   const [cameFrom, setCameFrom] = useState<'folders' | 'series' | null>(null)  // a folder or series opened from its overview
+  const reopen = useRef<number | null>(null)
   const [devices, setDevices] = useState(false)  // the Devices page, over whatever was open; Back returns to that
   const closeDevices = () => { setDevices(false); if (s.view === 'work') s.setView('grid') }
   useEffect(() => { if (photo != null && s.sel.length === 1 && s.sel[0] !== photo) setPhoto(s.sel[0]) }, [s.sel])
@@ -154,7 +104,8 @@ export function MobileApp() {
   useEffect(() => {
     const st = s.tabs.find(t => t.id === s.activeTab)?.st  // as stored: the live values may not be applied yet
     const sp = phoneSpot(st?.view ?? s.view, st ? st.boardSeries : s.boardSeries)
-    setTab(sp.tab); setBoard(sp.board); setPhoto(null); setCameFrom(null); setSelecting(false); setDevices(!!sp.devices)
+    const again = reopen.current; reopen.current = null  // "Open in new tab" from a photo: the new tab shows it too
+    setTab(again != null ? 'lib' : sp.tab); setBoard(again != null ? null : sp.board); setPhoto(again); setCameFrom(null); setSelecting(false); setDevices(!!sp.devices && again == null)
     setSearch(!!st?.filters?.q)
   }, [s.activeTab])
   // the phone's Back steps out of what is open, one thing at a time
@@ -204,7 +155,7 @@ export function MobileApp() {
        ['Settings', () => setSettings(board != null ? 'board' : devices ? 'devices' : 'layout')]]
   let header: React.ReactNode
   if (devices) header = <MHeader title="Devices" onBack={closeDevices} large={lay.header === 'large'} right={<>{tabsBtn}{moreBtn}</>} />
-  else if (photo != null) header = <MHeader title="Photo" onBack={() => setPhoto(null)} right={tabsBtn} />
+  else if (photo != null) header = null  // the photo page has its own header
   else if (board != null) {
     const title = targetName(targetOf(board), s.series, s.seriesFolders) || 'Series'
     header = <MHeader title={title} onBack={() => { setBoard(null); s.setView('grid') }} backLabel="Back to all series" right={<>{devBtn}{tabsBtn}{moreBtn}</>}
@@ -246,7 +197,10 @@ export function MobileApp() {
         : <ViewBar layout={TL.layout} page={TL.page} onSort={() => setSheet('sort')} onFilter={() => setSheet('filter')} setLayout={TL.setLayout} />)}
       <div key={s.activeTab} style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         {devices ? <WorkView />
-          : photo != null ? <PhotoPage id={photo} onBack={() => setPhoto(null)} />
+          : photo != null ? <PhonePhotoPage id={photo} onBack={() => setPhoto(null)}
+              onNewTab={() => { reopen.current = photo; openNewTab() }}
+              onOpenFolder={folder => { s.patchFilters({ folder, series: null, series_folder: null, tag: null, month: null }); goTab('lib'); setCameFrom('folders') }}
+              onOpenSeries={openBoard} />
           : board != null ? <div className="mboard"><SeriesView /></div>
           : tab === 'lib' ? <PhonePhotos key={lpg} pg={lpg} selecting={selecting} onOpen={openPhoto} onLong={p => { setSelecting(true); s.setSel(s.sel.includes(p.id) && selecting ? s.sel : [...(selecting ? s.sel : []), p.id]) }} seriesName={seriesName} />
           : tab === 'folders' ? <FoldersViewMobile onOpen={() => { goTab('lib'); setCameFrom('folders') }} />

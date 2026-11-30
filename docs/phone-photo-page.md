@@ -36,3 +36,22 @@ Branch `phone-photo-page` from `main` (after the phone library UI, `docs/phone-l
   each section open, rejected state; desktop screenshot unchanged.
 - Back closes the device picker first (a layer in `back.ts`); swipe doesn't fire while pinching or in full screen.
 - Docker and Windows agent workflows green on the branch.
+
+## As built (branch `phone-photo-page`)
+- Code: `web/src/phonephoto.ts` (pure: device choices and default, button line and status, star/reject toggle, swipe,
+  "n of N", meta line, section summaries and stored state), `web/src/components/PhonePhoto.tsx` (the page: header, photo
+  with swipe, rate row, split Edit button with the device picker sheet, folded sections). `Mobile.tsx` uses it in place
+  of the old `PhotoPage`; `PhoneEdit.tsx` gains `usePhoneEdit()` (the existing "Edit on this phone" detection and link,
+  shared with `EditOnPhone`); `SeriesLine.tsx` gains `usePhotoSeries()` and an `onOpen` (the phone opens the board).
+- Storage (this browser only): `localStorage["lpl.phone.editTarget"]` (the device chosen in the picker: `phone` or an
+  agent id) and `localStorage["lpl.phone.photoSections"]` (which sections are open). The last device used for an
+  edit (`lpl.editDevice`, as before) is the fallback when nothing was chosen and the app isn't available.
+- Device picker: this phone (only when the darktable app can be opened from here), PC agents (online first), then
+  other phones with the darktable app (kept from the old picker). ⋮ "Send to device…" opens the same sheet, and
+  picking a device there opens the photo on it at once; the ▾ only chooses.
+- ⋮ "Versions" and "Edit record" open Details and scroll to them; "Open folder" shows the photo's folder in the
+  Library (Back returns to Folders, as a folder opened from Folders); "Open in new tab" opens a new tab on this photo.
+- Details also holds the preview state with "Update preview from the edit" (as on the desktop) and Hide. The old
+  "Back to library" button went (the header's ‹ does it).
+- Tests: `web/tests/phonephoto.test.ts`; rendered check with screenshots: `web/tests/phone-photo-check.py`
+  (`docs/shots/phone-photo/`).
