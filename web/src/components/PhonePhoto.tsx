@@ -6,11 +6,9 @@ import { useEffect, useRef, useState } from 'react'
 import { api, AutotagInfo, Photo } from '../api'
 import { useStore } from '../store'
 import { LABELS } from '../fields'
-import { useBackLayer } from '../back'
 import { fmtCount } from '../phonelayout'
-import { isPhoneAgent } from '../devices'
 import {
-  defaultEditTarget, detailsSummary, editChoices, editStatus, editTargetLine, lookWord, metaLine, PhotoSection,
+  detailsSummary, editTargetLine, lookWord, metaLine, PhotoSection,
   positionLabel, readSections, rejectTap, SectionsOpen, seriesSummary, starTap, swipeStep, tagsSummary,
 } from '../phonephoto'
 import { HideButton, metaFor, SeriesPicker, TagPanel, WhereLine } from './Inspector'
@@ -19,12 +17,13 @@ import { LastEdit } from './EditRecord'
 import { Thumb } from './Library'
 import { ExportsList } from './Exports'
 import { useVersionsFor, VersionsStrip } from './Versions'
-import { usePhoneEdit, useListTitle } from './PhoneEdit'
+import { useListTitle } from './PhoneEdit'
+import { DeviceSheet, useEditTarget } from './DeviceSheet'
 import { SeriesLine, usePhotoSeries } from './SeriesLine'
 import { IC, MenuSheet, MHeader } from './PhoneLibrary'
 import { updatePreviews } from './RenderProgress'
 
-const K_TARGET = 'lpl.phone.editTarget', K_SECTIONS = 'lpl.phone.photoSections'
+const K_SECTIONS = 'lpl.phone.photoSections'
 const store = {
   get: (k: string) => { try { return localStorage.getItem(k) } catch { return null } },
   set: (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* ignore */ } },
@@ -58,37 +57,6 @@ function RateRow({ p, version }: { p: Photo; version?: number }) {
   )
 }
 
-/** Where to edit: the devices LPL knows, by name, online or offline (docs/phone-fixes-1.md fix 1). `send`: picking
- *  opens the photo there. */
-function DeviceSheet({ current, send, onPick, onClose }: {
-  current: string | null; send: boolean; onPick: (key: string) => void; onClose: () => void
-}) {
-  const s = useStore()
-  useBackLayer(true, onClose)  // Back closes the picker first
-  const ch = editChoices(s.agents)
-  return (
-    <>
-      <div className="backdrop" onClick={onClose} />
-      <div className="sheet" role="dialog" aria-label={send ? 'Send to device' : 'Edit in darktable on'}>
-        <span className="grab" />
-        <div className="row"><span className="display grow" style={{ fontSize: 19, fontWeight: 500 }}>{send ? 'Send to device' : 'Edit in darktable on'}</span>
-          <button className="btn big" onClick={onClose}>Cancel</button></div>
-        <div className="col pp-devs" role="radiogroup" aria-label="Device">
-          {ch.map(c => (
-            <button key={c.key} role="radio" aria-checked={c.key === current} className={'pp-dev' + (c.key === current ? ' on' : '')} onClick={() => onPick(c.key)}>
-              <span className="pp-radio" aria-hidden="true" />
-              <b className="ellipsis grow">{c.label}</b>
-              {c.online ? <span className="pill-ok"><i />online</span> : <span className="pill-off"><i />offline</span>}
-            </button>
-          ))}
-          {!ch.length && <span className="muted">No devices yet. Install the LPL agent on a PC with darktable, or the darktable app on a phone.</span>}
-        </div>
-        <span className="small muted">Opens on that device right away, or as soon as it's online. Ratings, labels and tags are saved to the XMP right away.</span>
-      </div>
-    </>
-  )
-}
-
 /** One "Edit in darktable" button with "on <device>" and ▾ for the device picker; a short status after a tap. The job
  *  is queued for the chosen agent. When that agent is a phone and this is a browser on Android, the status also offers
  *  the hand-off link to open the darktable app now (the user taps it if that phone is this one: LPL doesn't guess). */
@@ -96,24 +64,16 @@ function EditButton({ p, ids, version, sendOpen, setSendOpen }: {
   p: Photo; ids: number[]; version?: number; sendOpen: boolean; setSendOpen: (v: boolean) => void
 }) {
   const s = useStore()
-  const ph = usePhoneEdit()
   const list = useListTitle()
-  const [chosen, setChosen] = useState<string | null>(() => store.get(K_TARGET))
+  const t = useEditTarget()
   const [picker, setPicker] = useState(false)
-  const [status, setStatus] = useState<{ text: string; app: boolean } | null>(null)
-  const timer = useRef<number>()
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-  useEffect(() => setStatus(null), [p.id])
-  const target = s.isLocal ? null : defaultEditTarget(s.agents, chosen, store.get('lpl.editDevice'))
-  const say = (text: string, app = false) => { setStatus({ text, app }); window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setStatus(null), app ? 12000 : 6000) }
+  const target = t.target
   const go = (key: string | null) => {
     if (key == null) { s.editInDarktable([p.id]); return }  // local mode, or no device yet
-    const a = s.agents.find(x => x.id === key)
-    say(editStatus(key, s.agents), !!a && isPhoneAgent(a) && ph.available)
-    s.editOn([p.id], key, version)
+    t.edit(key, { ids, start: p.id, series: list.series, title: list.title, version })
   }
   const pick = (key: string) => {
-    setChosen(key); store.set(K_TARGET, key); setPicker(false)
+    t.choose(key); setPicker(false)
     if (sendOpen) { setSendOpen(false); go(key) }
   }
   const line = s.isLocal ? 'on this computer' : editTargetLine(target, s.agents)
@@ -125,10 +85,7 @@ function EditButton({ p, ids, version, sendOpen, setSendOpen }: {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
         </button>}
       </div>
-      {status && <span className="small pp-status" role="status">{status.text}
-        {status.app && <> · <a href={ph.link({ ids, start: p.id, series: list.series, title: list.title, version })} onClick={ph.tapped}
-          style={{ color: 'inherit', fontWeight: 600 }}>Open the darktable app</a></>}</span>}
-      {ph.note}
+      {t.status}
       {(picker || sendOpen) && <DeviceSheet current={target} send={sendOpen && !picker}
         onPick={pick} onClose={() => { setPicker(false); setSendOpen(false) }} />}
     </div>

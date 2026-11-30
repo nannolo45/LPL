@@ -34,12 +34,19 @@ server tests green if the server changed (`cd server && python -m pytest -q`); D
 - Fix 1: `web/src/phonephoto.ts` `editChoices` / `defaultEditTarget`; `PhonePhoto.tsx` `DeviceSheet`, `EditButton`. The old
   stored value `phone` in `lpl.phone.editTarget` is ignored. The selection bar's "This phone" button and "Edit this
   version on this phone" (Versions) are unchanged hand-off links.
-- Fix 2: `server/lpl/media.py` (`upright`, `_rotate` for all 8 orientations, exiftool's value when Pillow reads no tag),
-  `api.py` `put_preview` (uploaded renders: own tag applied; a render with the sensor's shape on a photo whose
-  orientation turns it is turned), `scanner.py` `fix_sideways_previews` (once per library, setting
-  `previews_upright_v1`: sideways previews are deleted and made again from the original; a version's own sideways
-  preview is deleted and the photo's shows until that version is rendered again). CSS `img { image-orientation:
-  from-image }`. Tests: `server/tests/test_orientation.py`.
+- Fix 2: `server/lpl/media.py` (`upright`, `_rotate` for all 8 orientations, exiftool's value when Pillow reads no tag
+  in a JPEG), `api.py` `put_preview`: an upload's own EXIF tag is applied (darktable's exports carry 1, see
+  `src/common/exif.cc` `dt_exif_read_blob`: no change); `?oriented=0` from an uploader whose render did not apply the
+  camera's orientation makes LPL turn it by the photo's orientation; no guessing from the shape (a crop or a deliberate
+  flip stays as rendered). `scanner.py` `fix_sideways_previews` (once per library, setting `previews_upright_v2`):
+  only previews that are exactly the unturned original (`media.unturned_render`: orientation 5 to 8, the original's
+  own ratio within 1 % in the original's direction) are deleted and made again from the original; nothing is rotated
+  in place; anything else is left and replaced by the next render. CSS `img { image-orientation: from-image }`.
+  Tests: `server/tests/test_orientation.py`.
+- Fix 1, follow-up: the selection bar's "darktable" button and Versions' "Edit this version in darktable" on the phone
+  open the same picker (`components/DeviceSheet.tsx`: `DeviceSheet`, `useEditTarget`, `EditOnDevice`); the selection
+  bar's "This phone" and Versions' "Edit this version on this phone" are gone. Board and Strip keep their hand-off
+  buttons.
 - Fix 3: `.pp-rate` sizes with `clamp()`; one line from 320 px, wraps rather than clips below that.
 - Fix 4: `Mobile.tsx` bar item "Tabs" + `.mtabs-n` pill; the overview leaves the bar visible (`--mtabs-h`), "Tabs" selected
   while it is open; tapping another bar item closes it.

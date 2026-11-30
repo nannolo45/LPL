@@ -5,7 +5,8 @@ import { useStore } from '../store'
 import { bumpVersions, canPin, deleteText, metaVersion, pickedVersion, pickVersion, pinFor, useVersionsRev, versionLabel, versionState, viewedPhoto, viewedVersion } from '../versions'
 import { LABELS, stars } from '../fields'
 import { useAsk } from './Ask'
-import { EditOnPhone, useListTitle } from './PhoneEdit'
+import { useListTitle } from './PhoneEdit'
+import { EditOnDevice } from './DeviceSheet'
 import { bumpSeries } from '../seriesops'
 
 /** The versions of one photo and the one being looked at (R17). `view` is the photo as that version has it (rating, labels,
@@ -78,8 +79,9 @@ export function VersionsStrip({ p, list, n }: { p: Photo; list: VersionInfo[]; n
       <div className="row wrap" style={{ gap: 6 }}>
         {!cur.cover && <button className="btn" onClick={setCover}>Set as cover</button>}
         {canPin({ cover: p.cover, pin: p.pin, show: p.show }, cur.n) && series != null && <button className="btn" onClick={pin}>Use in series</button>}
-        <button className="btn" onClick={() => s.editInDarktable([p.id], cur.n)}>Edit this version in darktable</button>
-        <EditOnPhone ids={[p.id]} start={p.id} version={cur.n} series={series} className="btn" label="Edit this version on this phone" />
+        {s.isMobile && !s.isLocal  // the phone: the same device picker as the photo page (fix 1)
+          ? <EditOnDevice ids={[p.id]} start={p.id} version={cur.n} series={series} className="btn" label="Edit this version in darktable" />
+          : <button className="btn" onClick={() => s.editInDarktable([p.id], cur.n)}>Edit this version in darktable</button>}
         <button className="btn ghost" onClick={rename}>Name…</button>
         {cur.n > 0 && <button className="btn danger" onClick={del}>Delete…</button>}
       </div>

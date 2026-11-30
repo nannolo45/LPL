@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Rendered check of the phone fixes after the first real use (docs/phone-fixes-1.md) in headless Chrome with an
 Android Chrome user agent, with screenshots:
-1. the device picker lists the agents by name only (the phone's darktable app "Phone" once, no "This phone" row);
+1. the device picker lists the agents by name only (the phone's darktable app "Phone" once, no "This phone" row), also
+   from the selection bar and Versions, the last one used preselected;
 2. a portrait camera JPEG (EXIF orientation 6) is upright on the photo page and in the tabs overview;
 3. the rating and labels row fits at 320 and 360 px wide (no dot cut off);
 4. the bottom bar's "Tabs" item: text and a count pill like the other items, selected while the overview is open;
@@ -40,6 +41,8 @@ img = Image.new("RGB", (1200, 800), (40, 160, 60))
 img.paste((70, 130, 230), (0, 0, 600, 800))   # the sensor's left half: the top once turned upright (orientation 6)
 ex = Image.Exif(); ex[0x0112] = 6; ex[0x010f] = "NIKON"; ex[0x0110] = "COOLPIX TEST"
 img.save(sys.argv[1], "JPEG", quality=90, exif=ex)
+from lpl import xmp  # a second version (R17), so the Versions panel shows its buttons
+open(sys.argv[1][:-4] + "_01.JPG.xmp", "wb").write(xmp.apply_meta(None, rating=2, labels=[], tags=[], category_tags=[]))
 """
 
 
@@ -50,7 +53,7 @@ def main(py: str, shots: Path) -> None:
     subprocess.run([py, "-c", GEN, str(tmp / "photos")], check=True, cwd=str(ROOT / "server"))
     rot_dir = tmp / "photos" / "zz portrait"
     rot_dir.mkdir()
-    subprocess.run([py, "-c", ROTATED, str(rot_dir / "DSCN0001.JPG")], check=True)
+    subprocess.run([py, "-c", ROTATED, str(rot_dir / "DSCN0001.JPG")], check=True, cwd=str(ROOT / "server"))
     s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
     base = "http://127.0.0.1:%d" % port
     env = dict(os.environ, PHOTO_ROOT=str(tmp / "photos"), DATA_DIR=str(tmp / "data"), WEB_DIR=str(ROOT / "web" / "dist"),
@@ -147,6 +150,38 @@ def main(py: str, shots: Path) -> None:
             ph.locator(".mgrid button").first.click()
             expect(ph.locator(".pp-edit-main")).to_contain_text("on Phone")
             results.append("default after a reload: the last one used (Phone)")
+            # the selection bar and Versions use the same picker, the last one used preselected
+            ph.goto(base + "/")
+            expect(ph.locator(".mgrid button").first).to_be_visible(timeout=15000)
+            ph.get_by_label("More options").click()
+            ph.get_by_role("menuitem", name="Select…").click()
+            ph.locator(".mgrid button").nth(1).click()
+            ph.locator(".mgrid button").nth(2).click()
+            assert ph.get_by_role("button", name="This phone").count() == 0
+            ph.get_by_role("button", name="darktable", exact=True).click()
+            dlg = ph.get_by_role("dialog", name="Edit in darktable on")
+            expect(dlg.get_by_role("radio", checked=True)).to_contain_text("Phone")
+            assert [r.inner_text().split("\n")[0] for r in dlg.get_by_role("radio").all()] == ["Desktop", "Laptop", "Phone"]
+            shot(ph, "selection-picker")
+            dlg.get_by_role("radio", name=re.compile("Desktop")).click()
+            ph.wait_for_timeout(600)
+            j = [j for j in call("GET", "/api/jobs")["jobs"] if j.get("agent_id") == "pc-desktop"]
+            assert len(j) == 1 and len(j[0]["payload"]["ids"]) == 2, j
+            results.append("selection bar: 'darktable' opens the same picker (Phone preselected, last used); Desktop gets 2 photos")
+            ph.goto(base + "/?photo=%d" % rot)
+            sec = ph.locator('[data-section="details"]')
+            sec.locator(".pp-fold-h").click()
+            btn = sec.get_by_role("button", name="Edit this version in darktable")
+            expect(btn).to_be_visible()
+            assert ph.get_by_role("button", name=re.compile("on this phone")).count() == 0
+            btn.click()
+            dlg = ph.get_by_role("dialog", name="Edit in darktable on")
+            expect(dlg.get_by_role("radio", checked=True)).to_contain_text("Desktop")
+            dlg.get_by_role("radio", name=re.compile("Laptop")).click()
+            ph.wait_for_timeout(600)
+            j = [j for j in call("GET", "/api/jobs")["jobs"] if j.get("agent_id") == "pc-laptop"]
+            assert len(j) == 1 and j[0]["payload"].get("version") is not None and j[0]["payload"]["ids"] == [rot], j
+            results.append("Versions: 'Edit this version in darktable' opens the picker (Desktop preselected); Laptop gets version %s" % j[0]["payload"]["version"])
             # ---- fix 2 in the browser: the photo page and the tabs overview
             ph.goto(base + "/?photo=%d" % rot)
             img = ph.locator(".pp-photo img")

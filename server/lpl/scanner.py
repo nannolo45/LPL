@@ -332,14 +332,15 @@ def prioritize(ids) -> None:
     _enqueue(rows, 0)
 
 
-UPRIGHT_KEY = "previews_upright_v1"
+UPRIGHT_KEY = "previews_upright_v2"
 
 
 def fix_sideways_previews() -> int:
-    """Previews stored sideways (made without the photo's EXIF orientation, docs/phone-fixes-1.md fix 2) are made again
-    from the original: their files go and the photo's preview is queued; a version's own preview that is sideways goes
-    too (the photo's shows until that version is rendered again). Only photos whose orientation turns them (5 to 8) and
-    whose preview has the sensor's shape. Returns how many photos were affected."""
+    """Previews stored sideways (docs/phone-fixes-1.md fix 2) are made again from the original: their files go and the
+    photo's preview is queued; a version's own sideways preview goes too (the photo's shows until that version is
+    rendered again). Only previews that are provably the unturned original (media.unturned_render: the photo's EXIF
+    orientation turns it and the preview has exactly the original's ratio, in the original's direction). Nothing is
+    rotated in place. Returns how many photos were affected."""
     from PIL import Image
     c = db.conn()
     rows = c.execute("SELECT id, width, height, orientation FROM photos WHERE orientation IN (5,6,7,8) AND width>0 AND height>0").fetchall()
@@ -360,7 +361,7 @@ def fix_sideways_previews() -> int:
                     size = im.size
             except Exception:
                 continue
-            if media.looks_sideways(size, r["width"], r["height"], r["orientation"]):
+            if media.unturned_render(size, r["width"], r["height"], r["orientation"]):
                 bad.append(n)
         if not bad:
             continue

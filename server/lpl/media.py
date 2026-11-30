@@ -144,15 +144,17 @@ def turns(orientation) -> bool:
     return int(orientation or 1) in (5, 6, 7, 8)
 
 
-def looks_sideways(preview_size, width, height, orientation) -> bool:
-    """A stored preview that has the sensor's shape although the orientation turns the photo: it was made without
-    applying the orientation (sideways). Square or unknown sizes are never judged."""
+def unturned_render(preview_size, width, height, orientation) -> bool:
+    """A stored preview that is exactly the unturned original: the photo's EXIF orientation turns it (5 to 8) and the
+    preview has the original's own width / height ratio (within 1 %) in the original's direction. Used only to find
+    previews made before the orientation was applied; they are then made again from the original, never rotated in
+    place (a crop to the same ratio would be indistinguishable, and the original's preview is always right)."""
     if not turns(orientation) or not width or not height or width == height:
         return False
     pw, ph = preview_size
-    if not pw or not ph or pw == ph:
+    if not pw or not ph or pw == ph or (pw > ph) != (width > height):
         return False
-    return (pw > ph) == (width > height)
+    return abs((pw / ph) / (width / height) - 1) <= 0.01
 
 
 def _embedded_jpeg_exiftool(path: Path) -> Optional[bytes]:

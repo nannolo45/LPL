@@ -43,12 +43,14 @@ def test_rotate_covers_all_orientations():
     assert [media._rotate(img, o).size for o in range(1, 9)] == [(30, 20)] * 4 + [(20, 30)] * 4
 
 
-def test_looks_sideways():
-    assert media.looks_sideways((600, 400), 6000, 4000, 6)
-    assert not media.looks_sideways((400, 600), 6000, 4000, 6)
-    assert not media.looks_sideways((600, 400), 6000, 4000, 1)
-    assert not media.looks_sideways((500, 500), 6000, 4000, 6)
-    assert not media.looks_sideways((600, 400), None, None, 6)
+def test_unturned_render():
+    assert media.unturned_render((600, 400), 6000, 4000, 6)          # exactly the unturned original
+    assert media.unturned_render((1920, 1281), 6000, 4000, 8)        # rounding
+    assert not media.unturned_render((400, 600), 6000, 4000, 6)      # upright
+    assert not media.unturned_render((600, 400), 6000, 4000, 1)      # not turned by its orientation
+    assert not media.unturned_render((1600, 900), 6000, 4000, 6)     # a 16:9 landscape crop of a portrait: left alone
+    assert not media.unturned_render((500, 500), 6000, 4000, 6)
+    assert not media.unturned_render((600, 400), None, None, 6)
 
 
 @pytest.fixture()
@@ -82,10 +84,34 @@ def test_uploaded_preview_with_tag_is_turned(client, turned):
     assert preview_size(1) == (80, 120) and preview_size(1, "t") == (80, 120)
 
 
-def test_uploaded_preview_rendered_sideways_is_turned(client, turned):
-    """A renderer that ignored the orientation (no tag, the sensor's shape): turned by the photo's orientation."""
+def test_landscape_render_of_portrait_photo_is_kept(client, turned):
+    """A render with the original's landscape shape (a crop, a deliberate flip) is stored as it comes: no guessing."""
     buf = io.BytesIO()
     Image.new("RGB", (120, 80)).save(buf, "JPEG")
+    client.post("/api/photos/1/preview", content=buf.getvalue(), headers={"content-type": "image/jpeg"})
+    assert preview_size(1) == (120, 80)
+
+
+def test_render_said_unturned_is_turned(client, turned):
+    """oriented=0: the uploader says its render did not apply the camera's orientation."""
+    buf = io.BytesIO()
+    img = Image.new("RGB", (120, 80), (0, 0, 255))
+    img.paste((255, 0, 0), (0, 0, 60, 80))
+    img.save(buf, "JPEG")
+    client.post("/api/photos/1/preview?oriented=0", content=buf.getvalue(), headers={"content-type": "image/jpeg"})
+    assert preview_size(1) == (80, 120)
+    t, l = media.preview_paths(1, 0)
+    with Image.open(l) as im:
+        r, g, b = im.convert("RGB").getpixel((40, 10))
+    assert r > 200 and b < 60  # orientation 6: the sensor's left (red) at the top
+
+
+def test_darktable_export_tag_1_is_kept(client, turned):
+    """darktable's exports are already turned and carry Orientation = 1 (src/common/exif.cc dt_exif_read_blob)."""
+    buf = io.BytesIO()
+    ex = Image.Exif()
+    ex[0x0112] = 1
+    Image.new("RGB", (80, 120)).save(buf, "JPEG", exif=ex)
     client.post("/api/photos/1/preview", content=buf.getvalue(), headers={"content-type": "image/jpeg"})
     assert preview_size(1) == (80, 120)
 
@@ -107,3 +133,5 @@ def test_sideways_previews_are_made_again(client, turned):
     assert r["preview_state"] == 0 and r["preview_ver"] == v0 + 1
     media.save_previews(Image.new("RGB", (80, 120)), 1)  # upright now: nothing to do
     assert scanner.fix_sideways_previews() == 0
+    media.save_previews(Image.new("RGB", (160, 90)), 1)  # a 16:9 landscape crop: not provably wrong, left alone
+    assert scanner.fix_sideways_previews() == 0 and l.exists()
