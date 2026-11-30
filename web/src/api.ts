@@ -181,7 +181,12 @@ export interface Agent { id: string; name: string; os: string; last_seen: number
   /** photos it could not copy, until Retry or "Clear from queue" (server/lpl/transfers.py failed_items) */
   failed?: import('./transfer').FailedItem[]
   /** other entries of the same computer; a name given in LPL it has not taken yet; names it was merged from (server/lpl/identity.py) */
-  same_machine?: string[]; renaming?: string | null; merged_from?: string[] }
+  same_machine?: string[]; renaming?: string | null; merged_from?: string[]
+  /** how it signs in (R7, server/lpl/tokens.py): its own key, the shared password, or a key that was revoked */
+  access?: DeviceAccess }
+
+export type DeviceAccess = { kind: 'password' } | { kind: 'device'; token_id: number; since: number; last_used: number | null }
+  | { kind: 'revoked'; token_id: number; revoked: number; refused: number | null }
 
 export interface SendFolder { folder: string; n: number; sent: number; changed: number; first: string | null; last: string | null; descriptor: string }
 export interface SendRequest { ids?: number[]; folder?: string; parent: string; descriptor: string; split_by_day: boolean; delete_after?: boolean }

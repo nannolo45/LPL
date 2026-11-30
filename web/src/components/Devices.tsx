@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react'
 import { Agent, api, WorkItem } from '../api'
 import { DEFAULTS, useStore } from '../store'
-import { agentLabel, devicePills, hasUnsavedEdits, isPhoneAgent, itemProgress, serverNow, STATUS } from '../devices'
+import { accessLine, agentLabel, devicePills, hasUnsavedEdits, isPhoneAgent, itemProgress, serverNow, STATUS } from '../devices'
 import { ago, deviceCounts, deviceRows, FailedItem, filterCounts, filterRows, isFolded, onlineCount, reporting, RowFilter, stoppedLines, TransferItem, transferLines } from '../transfer'
 import { Bar, Chevron, CrossIcon, foldAllSections, PlayIcon, StopIcon } from './DevicesBits'
 import { updatePreviews } from './RenderProgress'
@@ -391,9 +391,16 @@ function DeviceCard({ a, folded, onFold, now, act, phone, sel, setSel, onView }:
       {phone && pills.slice(0, 1).map(([ok, text]) => <span key={text} className={ok ? 'pill-ok' : 'pill-off'}><i />{text}</span>)}
     </button>
   )
+  const acc = accessLine(a.access, name, now)
+  const revoke = () => window.confirm(`Revoke the key of ${name}? It stops working at once; ${name} then asks for the password and gets a new key. The password stays the same for every other device.`)
+    && a.access?.kind === 'device' && devicesApi.revokeKey(a.access.token_id).then(refreshStatus, e => window.alert(`Could not revoke: ${e}`))
   const lines = !folded && (
     <>
       {a.state?.message && <div className="small soft">{a.state.message}</div>}
+      <div className={'row wrap small devaccess' + (acc.warn ? ' warn' : ' soft')} style={{ gap: 8 }} data-testid="dev-access">
+        <span>{acc.text}</span>
+        {acc.revokable && <button className={'btn danger small' + (phone ? ' big' : '')} onClick={revoke}>Revoke key</button>}
+      </div>
       {isPhoneAgent(a) && !a.online && <div className="small muted">The darktable app reports only while it is open on {name}: what you start here waits until it is opened there.</div>}
     </>
   )

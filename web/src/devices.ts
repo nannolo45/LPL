@@ -2,7 +2,7 @@
 // The devices LPL hands photos to (its agents: the PC agent, the darktable phone app) and the link that
 // opens the darktable phone app. Plain functions without React, so they can be tested with Node
 // (web/tests/devices.test.ts). See docs/android-handoff.md.
-import type { Agent, WorkItem } from './api'
+import type { Agent, DeviceAccess, WorkItem } from './api'
 
 /** What each working-set status is called, with its colours (background, text). */
 export const STATUS: Record<string, [string, string, string]> = {
@@ -188,3 +188,21 @@ function readDeepLink() {
   history.replaceState(history.state, '', u.pathname + u.search + u.hash)
 }
 if (typeof location !== 'undefined') readDeepLink()  // at start-up, also when the login page comes first
+
+// ---------------------------------------------------------------- access (R7: per-device keys)
+const shortDate = (t: number) => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+const whenAgo = (t: number, now: number) => {
+  const s = Math.max(0, Math.round(now - t))
+  return s < 90 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 * 2 ? `${Math.round(s / 3600)} h ago` : shortDate(t)
+}
+
+/** The Devices page's "Access:" line: own key since a date and when it was last used, the shared password, or a
+ *  revoked key (and whether the device still tried it). revokable: show "Revoke key". */
+export function accessLine(acc: DeviceAccess | undefined, name: string, now: number, date: (t: number) => string = shortDate): { text: string; revokable: boolean; warn: boolean } {
+  if (!acc || acc.kind === 'password') return { text: 'Access: shared password', revokable: false, warn: false }
+  if (acc.kind === 'device') return {
+    text: `Access: own key since ${date(acc.since)}` + (acc.last_used ? `, last used ${whenAgo(acc.last_used, now)}` : ', not used yet'),
+    revokable: true, warn: false }
+  return { text: `Access: key revoked ${date(acc.revoked)}.` + (acc.refused ? ` ${name} tried it ${whenAgo(acc.refused, now)}; it needs the password again.` : ` ${name} needs the password again.`),
+    revokable: false, warn: true }
+}
