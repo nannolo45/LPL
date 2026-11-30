@@ -2,27 +2,30 @@ import { tray } from '../tray'
 import { useEffect, useState } from 'react'
 import { api, coverUrl, Photo } from '../api'
 import { useStore } from '../store'
-import { exifLine, fmtDay, stars } from '../fields'
+import { exifLine, fmtDay } from '../fields'
 import { FilterPanel, SortPanel } from './Left'
 import { HideButton, RatingLabels, SeriesPicker, TagPanel, WhereLine } from './Inspector'
 import { AutotagLine, AutotagMany } from './Autotag'
 import { LastEdit } from './EditRecord'
-import { photoShown, Thumb, useGroups, useReveal, useScrollResume } from './Library'
+import { photoShown, Thumb } from './Library'
 import { FoldersView } from './Folders'
 import { WorkView } from './Work'
 import { SeriesView } from './SeriesView'
 import { FolderIcon, SeriesTree } from './SeriesTree'
 import { buildTree, folderSubtree, targetName, targetOf } from '../seriesnav'
 import { useSeriesOps } from '../seriesops'
-import { DevicesIndicatorPhone } from './DevicesIndicator'
-import { SettingsDialog } from './Shortcuts'
+import { DevicesIconPhone } from './DevicesIndicator'
+import { SettingsDialog, SettingsSection } from './Shortcuts'
 import { EditOnPhone, useListTitle } from './PhoneEdit'
 import { ExportsList } from './Exports'
 import { useVersionsFor, VersionBadge, VersionsStrip } from './Versions'
 import { selectionIds, takeDeepLink } from '../devices'
 import { useBackLayer } from '../back'
 import { phoneSpot } from '../phonetabs'
-import { tabTitle } from './Tabs'
+import { IC, MenuSheet, MHeader, PhonePhotos, useTabLayout, ViewBar } from './PhoneLibrary'
+import { TabsOverview, TabsStrip } from './PhoneTabs'
+import { fmtCount, LayoutPage, makeDefault as makeLayoutDefault, PAGE_NAME } from '../phonelayout'
+import { copyPhoneTab, setPhoneLayout, usePhoneLayout } from '../phonestate'
 import { NewSeriesSheet } from './NewSeries'
 import { RenderDialog, RenderProgress } from './RenderProgress'
 
@@ -39,41 +42,6 @@ function Sheet({ onClose, title, children }: { onClose: () => void; title: strin
         {children}
       </div>
     </>
-  )
-}
-
-function MobileGrid({ selecting, onOpen }: { selecting: boolean; onOpen: (p: Photo) => void }) {
-  const s = useStore()
-  const { groups, canGroup } = useGroups(s.items)
-  const selSet = new Set(s.sel)
-  useReveal()
-  const resume = useScrollResume('phone')  // the photo page takes the grid's place: back from it, resume
-  useEffect(() => {
-    const el = document.getElementById('m-sentinel')
-    if (!el) return
-    const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) s.loadMore() }, { rootMargin: '600px' })
-    io.observe(el); return () => io.disconnect()
-  }, [s.loadMore, s.items.length])
-  return (
-    <div className="scroll" {...resume}>
-      {groups.map((g, gi) => (
-        <div key={gi + g.label} style={{ marginBottom: 8 }}>
-          {canGroup && <div className="group-h" style={{ marginBottom: 4 }}><b>{g.label}</b><span className="small muted">{g.items.length}</span></div>}
-          <div className="mgrid">
-            {g.items.map(p => (
-              <button key={p.id} data-pid={p.id} className={selSet.has(p.id) ? 'sel' : ''} style={{ opacity: p.rating < 0 ? .45 : 1 }} aria-label={p.filename}
-                onClick={() => (selecting ? s.setSel(selSet.has(p.id) ? s.sel.filter(x => x !== p.id) : [...s.sel, p.id]) : onOpen(p))}>
-                <Thumb p={p} />
-                {p.rating > 0 && <span className="stars">{stars(p.rating)}</span>}
-                <VersionBadge p={p} />
-              </button>
-            ))}
-          </div>
-        </div>
-      ))}
-      {!s.loading && !s.items.length && <div className="muted" style={{ padding: 30, textAlign: 'center' }}>No photos match.</div>}
-      <div id="m-sentinel" style={{ height: 1 }} />
-    </div>
   )
 }
 
@@ -163,13 +131,16 @@ function SeriesTab({ open, board }: { open: (key: number) => void; board: (key: 
 export function MobileApp() {
   const s = useStore()
   const list = useListTitle()
+  const lay = usePhoneLayout()
   const [tab, setTab] = useState<Tab>('lib')
-  const [sheet, setSheet] = useState<'' | 'sort' | 'edit'>('')
+  const [sheet, setSheet] = useState<'' | 'sort' | 'filter' | 'edit'>('')
   const [selecting, setSelecting] = useState(false)
   const [photo, setPhoto] = useState<number | null>(null)
   const [board, setBoard] = useState<number | null>(null)
-  const [settings, setSettings] = useState(false)
+  const [settings, setSettings] = useState<SettingsSection | null>(null)
   const [tabsOpen, setTabsOpen] = useState(false)
+  const [menu, setMenu] = useState(false)
+  const [search, setSearch] = useState(!!s.filters.q)
   const [newSeries, setNewSeries] = useState(false)
   const [tree, setTree] = useState(false)  // the series tree, opened from the title of an open folder or series
   const [cameFrom, setCameFrom] = useState<'folders' | 'series' | null>(null)  // a folder or series opened from its overview
@@ -177,12 +148,14 @@ export function MobileApp() {
   const closeDevices = () => { setDevices(false); if (s.view === 'work') s.setView('grid') }
   useEffect(() => { if (photo != null && s.sel.length === 1 && s.sel[0] !== photo) setPhoto(s.sel[0]) }, [s.sel])
   useEffect(() => { if (photo != null) photoShown(s.activeTab, photo) }, [photo])  // the grid shows it when you go back
+  useEffect(() => { if (s.filters.q) setSearch(true) }, [s.filters.q, s.activeTab])  // a search is active: its field shows
   // show what the open tab shows (also a tab made or changed on the desktop); a view the phone has no
   // screen for is shown as the grid, without changing the tab
   useEffect(() => {
     const st = s.tabs.find(t => t.id === s.activeTab)?.st  // as stored: the live values may not be applied yet
     const sp = phoneSpot(st?.view ?? s.view, st ? st.boardSeries : s.boardSeries)
     setTab(sp.tab); setBoard(sp.board); setPhoto(null); setCameFrom(null); setSelecting(false); setDevices(!!sp.devices)
+    setSearch(!!st?.filters?.q)
   }, [s.activeTab])
   // the phone's Back steps out of what is open, one thing at a time
   useBackLayer(photo != null, () => setPhoto(null))
@@ -207,52 +180,77 @@ export function MobileApp() {
   useEffect(() => { if (s.revealId != null) { setTab('lib'); setPhoto(null); setDevices(false) } }, [s.revealId])
   const openPhoto = (p: Photo) => { s.setSel([p.id]); setPhoto(p.id) }
   const goTab = (t: Tab) => { setTab(t); setPhoto(null); setBoard(null); setCameFrom(null); if (t === 'lib') s.setView('grid'); if (t === 'folders') s.setView('folders'); setDevices(false) }
-  const title = devices ? 'Devices' : board != null ? (targetName(targetOf(board), s.series, s.seriesFolders) || 'Series') : photo != null ? 'Photo' : tab === 'lib' ? 'Library' : tab === 'folders' ? 'Folders' : 'Series'
-  const fcount = [s.filters.folder, (s.filters.folders || []).length, s.filters.month, s.filters.tag, s.filters.series, s.filters.series_folder, s.filters.edited, (s.filters.lenses || []).length, (s.filters.cameras || []).length, (s.filters.formats || []).length, (s.filters.labels || []).length, (s.filters.ratings || []).length].filter(Boolean).length
+  const openBoard = (id: number) => { setTab('series'); setPhoto(null); setDevices(false); s.setBoardSeries(id); s.setView('board'); setBoard(id) }
+  const lpg: LayoutPage = cameFrom ?? 'lib'  // whose layout settings the Library's photos follow
+  const TL = useTabLayout(s.activeTab, lpg)
+  const onLib = !devices && tab === 'lib' && photo == null && board == null
+  const seriesName = (id: number) => s.series.find(x => x.id === id)?.name
+  const f = s.filters
+  const scope = f.series ? (seriesName(f.series) || 'series') : f.series_folder ? (s.seriesFolders.find(x => x.id === f.series_folder)?.name || 'series folder')
+    : f.folder ? (f.folder.split('/').pop() || f.folder) : 'all folders'
+  const clearScope = () => s.patchFilters({ folder: null, series: null, series_folder: null })
+  const openNewTab = () => { const from = s.activeTab; const id = s.newTab(s.liveTab()); copyPhoneTab(from, id); s.toast('Opened in a new tab') }
+  const makeDefault = () => {
+    setPhoneLayout(st => makeLayoutDefault(st, lpg, { layout: TL.layout, perRowUp: TL.perRowUp, perRowSide: TL.perRowSide }))
+    s.toast(`Default for ${PAGE_NAME[lpg]}: ${TL.layout}, ${TL.perRowUp} per row`)
+  }
+  const tabsBtn = lay.tabsWhere === 'header' && <button className="btn big" style={{ minWidth: 44, fontWeight: 600 }} aria-label={`Tabs: ${s.tabs.length} open`} title="Tabs" onClick={() => setTabsOpen(true)}>{s.tabs.length}</button>
+  const devBtn = !s.isLocal && <DevicesIconPhone pressed={devices} onOpen={() => (devices ? closeDevices() : setDevices(true))} />
+  const moreBtn = <button className="iconbtn" aria-label="More" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(true)}>{IC.more}</button>
+  const menuItems: ([string, () => void] | null)[] = onLib
+    ? [['Select…', () => setSelecting(true)], ['Open in new tab', openNewTab], s.isLocal ? null : ['Devices', () => setDevices(true)],
+       ['Settings › Layout & views', () => setSettings('layout')], [`Make this the default for ${PAGE_NAME[lpg]}`, makeDefault]]
+    : [['Open in new tab', openNewTab], s.isLocal || devices ? null : ['Devices', () => setDevices(true)],
+       ['Settings', () => setSettings(board != null ? 'board' : devices ? 'devices' : 'layout')]]
+  let header: React.ReactNode
+  if (devices) header = <MHeader title="Devices" onBack={closeDevices} large={lay.header === 'large'} right={<>{tabsBtn}{moreBtn}</>} />
+  else if (photo != null) header = <MHeader title="Photo" onBack={() => setPhoto(null)} right={tabsBtn} />
+  else if (board != null) {
+    const title = targetName(targetOf(board), s.series, s.seriesFolders) || 'Series'
+    header = <MHeader title={title} onBack={() => { setBoard(null); s.setView('grid') }} backLabel="Back to all series" right={<>{devBtn}{tabsBtn}{moreBtn}</>}
+      titleNode={<button className="mtitle" aria-label={`${title}. Open the series tree to switch folder or series`} onClick={() => setTree(true)}>
+        {board < 0 && <span style={{ color: 'var(--accent)', display: 'inline-flex', flex: '0 0 auto' }}><FolderIcon size={20} /></span>}
+        <span className="display">{title}</span>
+        <span className="mtitle-chev"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span>
+      </button>} />
+  } else if (tab === 'lib') header = <MHeader title="Library" large={lay.header === 'large'} onBack={cameFrom ? () => goTab(cameFrom) : undefined} backLabel={cameFrom === 'folders' ? 'Back to Folders' : 'Back to Series'}
+    sub={<><span className="ellipsis">{fmtCount(s.total)} photos · {scope}</span>{!cameFrom && scope !== 'all folders' && <button className="subx" aria-label="Show all folders" onClick={clearScope}>×</button>}</>}
+    right={<><button className={'iconbtn' + (search ? ' on' : '')} aria-label="Search" aria-expanded={search} onClick={() => { if (search && !s.filters.q) setSearch(false); else setSearch(true) }}>{IC.search}</button>{devBtn}{tabsBtn}{moreBtn}</>} />
+  else if (tab === 'folders') header = <MHeader title="Folders" large={lay.header === 'large'} sub="folders on disk" right={<>{devBtn}{tabsBtn}{moreBtn}</>} />
+  else header = <MHeader title="Series" large={lay.header === 'large'} sub={`${s.series.length} series${s.seriesFolders.length ? ` · ${s.seriesFolders.length} folders` : ''}`}
+    right={<><button className="iconbtn" aria-label="New series" onClick={() => setNewSeries(true)}>{IC.plus}</button>{devBtn}{tabsBtn}{moreBtn}</>} />
+  const barItems: [string, string, boolean, () => void][] = [
+    ['lib', 'Library', !devices && board == null && tab === 'lib', () => goTab('lib')],
+    ['folders', 'Folders', !devices && board == null && tab === 'folders', () => goTab('folders')],
+    ['series', 'Series', !devices && board == null && tab === 'series', () => goTab('series')],
+    ...(lay.barBoard ? [['board', 'Board', !devices && board != null, () => { const b = board ?? s.boardSeries; if (b != null) openBoard(b); else goTab('series') }] as [string, string, boolean, () => void]] : []),
+    ...(lay.barDevices && !s.isLocal ? [['devices', 'Devices', devices, () => setDevices(true)] as [string, string, boolean, () => void]] : []),
+  ]
   return (
     <div className="app">
       <RenderProgress />
       <RenderDialog />
-      <div className="mhead">
-        {(devices || photo != null || board != null) && <button className="btn ghost big" onClick={() => { if (devices) closeDevices(); else if (photo != null) setPhoto(null); else { setBoard(null); s.setView('grid') } }} aria-label={board != null && photo == null ? 'Back to all series' : 'Back'}>‹</button>}
-        {!devices && board != null && photo == null
-          ? <button className="mtitle" aria-label={`${title}. Open the series tree to switch folder or series`} onClick={() => setTree(true)}>
-              {board < 0 && <span style={{ color: 'var(--accent)', display: 'inline-flex', flex: '0 0 auto' }}><FolderIcon size={20} /></span>}
-              <span className="display">{title}</span>
-              <span className="mtitle-chev"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span>
-            </button>
-          : <span className="display">{title}</span>}
-        {!s.isLocal && <DevicesIndicatorPhone pressed={devices} onOpen={() => (devices ? closeDevices() : setDevices(true))} />}
-        <button className="btn big" style={{ minWidth: 44, fontWeight: 600 }} aria-label={`Tabs: ${s.tabs.length} open`} title="Tabs" onClick={() => setTabsOpen(true)}>{s.tabs.length}</button>
-        {(devices || (photo == null && !(tab === 'lib' && !board))) && <button className="btn ghost big" aria-label="Settings" onClick={() => setSettings(true)}>⚙</button>}
-        {!devices && tab === 'series' && photo == null && board == null && <button className="btn big" onClick={() => setNewSeries(true)}>New series</button>}
-        {!devices && tab === 'lib' && photo == null && (
-          <>
-            <button className={'btn big' + (selecting ? ' primary' : '')} onClick={() => { setSelecting(!selecting); if (selecting) s.setSel([]) }}>{selecting ? 'Done' : 'Select'}</button>
-            <button className="btn big" onClick={() => setSheet('sort')}>Sort{fcount ? ` · ${fcount}` : ''}</button>
-          </>
-        )}
-      </div>
-      {!devices && tab === 'lib' && photo == null && (
-        <div className="col" style={{ padding: '0 14px 8px', gap: 8 }}>
-          <input className="input" style={{ height: 40, fontSize: 15 }} placeholder="Search filename, folder, tag, lens…" value={s.filters.q || ''} onChange={e => s.patchFilters({ q: e.target.value })} aria-label="Search" />
-          <div className="row wrap" style={{ gap: 6 }}>
-            <span className="small muted">{s.total} photos</span>
-            {s.filters.folder && <button className="chip on" onClick={() => s.patchFilters({ folder: null })}>{s.filters.folder.split('/').pop()} ×</button>}
-            {(s.filters.folders || []).length > 0 && <button className="chip on" onClick={() => s.patchFilters({ folders: [] })}>{(s.filters.folders || []).length} folders ×</button>}
-            {s.filters.series && <button className="chip on" onClick={() => s.patchFilters({ series: null })}>{s.series.find(x => x.id === s.filters.series)?.name} ×</button>}
-            {s.filters.series_folder && <button className="chip on" onClick={() => s.patchFilters({ series_folder: null })}>{s.seriesFolders.find(x => x.id === s.filters.series_folder)?.name} ×</button>}
-            {s.filters.tag && <button className="chip on" onClick={() => s.patchFilters({ tag: null })}>{s.filters.tag} ×</button>}
-          </div>
+      {header}
+      {onLib && search && (
+        <div className="msearch">
+          <input className="input" autoFocus={!s.filters.q} placeholder="Search filename, folder, tag, lens…" value={s.filters.q || ''} onChange={e => s.patchFilters({ q: e.target.value })} aria-label="Search" />
+          <button className="iconbtn" aria-label="Close search" onClick={() => { s.patchFilters({ q: '' }); setSearch(false) }}>{IC.close}</button>
         </div>
       )}
+      {onLib && (selecting
+        ? <div className="mview">
+            <span className="grow" style={{ fontWeight: 600 }}>{s.sel.length} selected</span>
+            <button className="btn big" onClick={() => s.selectAll()}>All</button>
+            <button className="btn primary big" onClick={() => { setSelecting(false); s.setSel([]) }}>Done</button>
+          </div>
+        : <ViewBar layout={TL.layout} page={TL.page} onSort={() => setSheet('sort')} onFilter={() => setSheet('filter')} setLayout={TL.setLayout} />)}
       <div key={s.activeTab} style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         {devices ? <WorkView />
           : photo != null ? <PhotoPage id={photo} onBack={() => setPhoto(null)} />
           : board != null ? <div className="mboard"><SeriesView /></div>
-          : tab === 'lib' ? <MobileGrid selecting={selecting} onOpen={openPhoto} />
+          : tab === 'lib' ? <PhonePhotos key={lpg} pg={lpg} selecting={selecting} onOpen={openPhoto} onLong={p => { setSelecting(true); s.setSel(s.sel.includes(p.id) && selecting ? s.sel : [...(selecting ? s.sel : []), p.id]) }} seriesName={seriesName} />
           : tab === 'folders' ? <FoldersViewMobile onOpen={() => { goTab('lib'); setCameFrom('folders') }} />
-          : tab === 'series' ? <SeriesTab board={id => { s.setBoardSeries(id); s.setView('board'); setBoard(id) }} open={id => { s.patchFilters({ series: id > 0 ? id : null, series_folder: id < 0 ? -id : null, folder: null, tag: null, month: null }); s.setSort([{ f: 'custom', d: 'asc' }]); s.setGroup(false); goTab('lib'); setCameFrom('series') }} />
+          : tab === 'series' ? <SeriesTab board={openBoard} open={id => { s.patchFilters({ series: id > 0 ? id : null, series_folder: id < 0 ? -id : null, folder: null, tag: null, month: null }); s.setSort([{ f: 'custom', d: 'asc' }]); s.setGroup(false); goTab('lib'); setCameFrom('series') }} />
           : <WorkView />}
       </div>
       {selecting && s.sel.length > 0 && photo == null && !devices && (
@@ -265,13 +263,16 @@ export function MobileApp() {
             return <EditOnPhone ids={ids} start={ids[0]} series={list.series} title={list.title} label="This phone" /> })()}
         </div>
       )}
+      {lay.tabsWhere === 'strip' && <TabsStrip onOverview={() => setTabsOpen(true)} />}
       <nav className="mtabs">
-        {([['lib', 'Library'], ['folders', 'Folders'], ['series', 'Series']] as [Tab, string][]).map(([t, l]) => (
-          <button key={t} className={tab === t ? 'on' : ''} onClick={() => goTab(t)}><i />{l}</button>
-        ))}
+        {barItems.map(([k, l, on, go]) => <button key={k} className={on ? 'on' : ''} aria-current={on ? 'page' : undefined} onClick={go}><i />{l}</button>)}
+        {lay.tabsWhere === 'bar' && (
+          <button className="mtabs-tabs" aria-label={`Tabs: ${s.tabs.length} open`} onClick={() => setTabsOpen(true)}><span className="sq">{s.tabs.length}</span>tabs</button>
+        )}
       </nav>
-      {settings && <SettingsDialog onClose={() => setSettings(false)} />}
-      {tabsOpen && <TabsSheet onClose={() => setTabsOpen(false)} />}
+      {menu && <MenuSheet items={menuItems} onClose={() => setMenu(false)} />}
+      {settings && <SettingsDialog section={settings} onClose={() => setSettings(null)} />}
+      {tabsOpen && <TabsOverview onClose={() => setTabsOpen(false)} />}
       {tree && <Sheet title="Series" onClose={() => setTree(false)}><SeriesTree phone current={targetOf(board)} onOpened={() => setTree(false)} /></Sheet>}
       {newSeries && <NewSeriesSheet onClose={() => setNewSeries(false)} onCreate={async name => {
         try {
@@ -281,7 +282,8 @@ export function MobileApp() {
           return true
         } catch (e: any) { s.toast(e.message); return false }
       }} />}
-      {sheet === 'sort' && <Sheet title="Sort & filter" onClose={() => setSheet('')}><SortPanel /><div className="hr" /><FilterPanel /></Sheet>}
+      {sheet === 'sort' && <Sheet title="Sort" onClose={() => setSheet('')}><SortPanel /></Sheet>}
+      {sheet === 'filter' && <Sheet title="Filters" onClose={() => setSheet('')}><FilterPanel /></Sheet>}
       {sheet === 'edit' && <Sheet title={`${s.selPhotos.length} photos`} onClose={() => setSheet('')}>
         <RatingLabels photos={s.selPhotos} big />
         <SeriesPicker ids={s.sel} />
@@ -290,40 +292,6 @@ export function MobileApp() {
         <HideButton photos={s.selPhotos} big />
       </Sheet>}
     </div>
-  )
-}
-
-/** The desktop's tabs on the phone, like a browser's tab switcher: tap one to switch, + for a new one,
- *  ✎ to name it, × to close it (never the last one). Same tabs and same rules as the tab strip on the desktop. */
-function TabsSheet({ onClose }: { onClose: () => void }) {
-  const s = useStore()
-  const [editing, setEditing] = useState<string | null>(null)
-  const tabs = s.tabs.map(t => (t.id === s.activeTab ? { ...t, st: s.liveTab() } : t))
-  return (
-    <Sheet title={`${tabs.length} tab${tabs.length > 1 ? 's' : ''}`} onClose={onClose}>
-      <div className="col" style={{ gap: 6 }} role="tablist" aria-label="Tabs">
-        {tabs.map(t => {
-          const title = tabTitle(t, s.series, s.seriesFolders)
-          const on = t.id === s.activeTab
-          const note = phoneSpot(t.st.view, t.st.boardSeries).note
-          return (
-            <div key={t.id} role="tab" aria-selected={on} className="card" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: '8px 10px', border: '1px solid ' + (on ? 'var(--accent)' : 'transparent') }}>
-              {editing === t.id
-                ? <input autoFocus className="input grow" style={{ height: 40, fontSize: 15 }} defaultValue={t.title || title} aria-label="Tab name"
-                    onBlur={e => { s.renameTab(t.id, e.target.value === title && !t.title ? '' : e.target.value); setEditing(null) }}
-                    onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setEditing(null) }} />
-                : <button className="linkbtn grow col" style={{ gap: 2, minHeight: 40, justifyContent: 'center', alignItems: 'flex-start' }} onClick={() => { s.switchTab(t.id); onClose() }}>
-                    <span className="ellipsis" style={{ fontSize: 15, fontWeight: on ? 600 : 400 }}>{title}</span>
-                    {(on || note) && <span className="tiny muted">{[on ? 'open now' : '', note].filter(Boolean).join(' · ')}</span>}
-                  </button>}
-              {editing !== t.id && <button className="btn ghost big" aria-label={`Name ${title}`} onClick={() => setEditing(t.id)}>✎</button>}
-              {s.tabs.length > 1 && editing !== t.id && <button className="btn ghost big" aria-label={`Close ${title}`} onClick={() => s.closeTab(t.id)}>×</button>}
-            </div>
-          )
-        })}
-      </div>
-      <button className="btn big" onClick={() => { s.newTab(); onClose() }}>+ New tab, showing all photos</button>
-    </Sheet>
   )
 }
 
