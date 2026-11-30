@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The phone layout shows the same tabs as the desktop; this says where on the phone a tab's view is shown.
 import type { View } from './store'
+import { clampPerRow, type Layout } from './phonelayout.ts'
 
 export type PhoneTab = 'lib' | 'folders' | 'series'
 
@@ -18,4 +19,41 @@ export function phoneSpot(view: View, boardSeries: number | null): { tab: PhoneT
     case 'timeline': return { tab: 'lib', board: null, note: 'Timeline: shown as the grid on the phone' }
     default: return { tab: 'lib', board: null, note: 'Send to NAS: shown as the grid on the phone' }
   }
+}
+
+// ------------------------------------------------------------ what each tab keeps on the phone (docs/phone-library-ui.md)
+// Beside the desktop's tab state (store.tsx, "lpl.tabs"): the layout, photos per row (upright and sideways) and the
+// grid's scroll position, per tab and page (key "<tab id>/<page>"), in localStorage "lpl.phone.tabs". Values left
+// out follow the page's default.
+
+export interface PhoneTabState { layout?: Layout; perRowUp?: number; perRowSide?: number; scroll?: number }
+export type PhoneTabs = Record<string, PhoneTabState>
+
+const LAYOUTS: Layout[] = ['grid', 'justified', 'list', 'compact']
+export function cleanPhoneTab(v: any): PhoneTabState {
+  const o: PhoneTabState = {}
+  if (!v || typeof v !== 'object') return o
+  if (LAYOUTS.includes(v.layout)) o.layout = v.layout
+  if (v.perRowUp != null) o.perRowUp = clampPerRow(v.perRowUp, 'up')
+  if (v.perRowSide != null) o.perRowSide = clampPerRow(v.perRowSide, 'side')
+  if (typeof v.scroll === 'number' && v.scroll >= 0 && Number.isFinite(v.scroll)) o.scroll = Math.round(v.scroll)
+  return o
+}
+export const phoneTabKey = (tab: string, page: string) => tab + '/' + page
+/** Read the stored map; `ids` (the open tabs) drops the state of tabs that were closed. */
+export function readPhoneTabs(raw: string | null, ids?: string[]): PhoneTabs {
+  let o: any = {}
+  try { o = JSON.parse(raw || '{}') } catch { o = {} }
+  const out: PhoneTabs = {}
+  if (!o || typeof o !== 'object') return out
+  for (const k of Object.keys(o)) if (!ids || ids.includes(k.split('/')[0])) out[k] = cleanPhoneTab(o[k])
+  return out
+}
+export const writePhoneTabs = (m: PhoneTabs) => JSON.stringify(m)
+export const patchPhoneTab = (m: PhoneTabs, id: string, p: PhoneTabState): PhoneTabs => ({ ...m, [id]: cleanPhoneTab({ ...m[id], ...p }) })
+/** A duplicated tab gets a copy of what the original keeps, for every page. */
+export function copyPhoneTabs(m: PhoneTabs, from: string, to: string): PhoneTabs {
+  const out = { ...m }
+  for (const k of Object.keys(m)) if (k.split('/')[0] === from) out[to + k.slice(from.length)] = { ...m[k] }
+  return out
 }

@@ -32,7 +32,7 @@ export interface Store {
   isMobile: boolean
   tabs: WTab[]; activeTab: string
   switchTab: (id: string) => void
-  newTab: (st?: Partial<TabState>, title?: string) => void
+  newTab: (st?: Partial<TabState>, title?: string) => string
   closeTab: (id: string) => void
   renameTab: (id: string, title: string) => void
   moveTab: (id: string, toIndex: number) => void
@@ -339,6 +339,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const tab: WTab = { id: newTabId(), title, st: { view: 'grid', sort: DEFAULTS.sort, group: true, gran: 'day', filters: DEFAULTS.filters, boardSeries: null, ...st } }
     setTabs(ts => { const i = ts.findIndex(t => t.id === activeTab); const n = ts.map(t => (t.id === activeTab ? { ...t, st: live } : t)); n.splice(i + 1, 0, tab); return n })
     setActiveTab(tab.id); applyTab(tab.st)
+    return tab.id
   }
   const closeTab = (id: string) => {
     if (tabs.length <= 1) return

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { PhoneLayoutSettings } from './PhoneLayoutSettings'
 import { ACTIONS, comboOf, isCustom, keysOf, resetAll, SCOPES, setKeys, useShortcutsVersion } from '../shortcuts'
 import { DEFAULT_SETTINGS, resetSettings, setSetting, Settings, useSettings } from '../settings'
 import { FRAME_COLORS, NOTE_COLORS } from './Board'
@@ -10,12 +11,12 @@ import { AutotagSettingsPanel } from './Autotag'
 
 const pretty = (k: string) => k.replace('ArrowRight', '→').replace('ArrowLeft', '←').replace('ArrowUp', '↑').replace('ArrowDown', '↓')
 
-export type SettingsSection = 'board' | 'keys' | 'devices' | 'autotag'
+export type SettingsSection = 'board' | 'keys' | 'devices' | 'autotag' | 'layout'  // layout: phone only
 
 /** Settings: board options and keyboard shortcuts, saved in the library so every PC (and the phone) gets them. */
 export function SettingsDialog({ onClose, section = 'board' }: { onClose: () => void; section?: SettingsSection }) {
   const s = useStore()
-  const [sec, setSec] = useState<SettingsSection>(s.isMobile && section === 'keys' ? 'board' : section)  // (no keyboard on the phone)
+  const [sec, setSec] = useState<SettingsSection>(s.isMobile ? (section === 'keys' ? 'board' : section) : (section === 'layout' ? 'board' : section))  // (no keyboard on the phone)
   const [rec, setRec] = useState<string | null>(null)   // shortcut waiting for a key
   const [note, setNote] = useState('')
   useBackLayer(s.isMobile, onClose)  // the phone's Back closes it
@@ -65,12 +66,13 @@ export function SettingsDialog({ onClose, section = 'board' }: { onClose: () => 
           <div className="settings-main">
             {s.isMobile && (
               <div className="seg" role="group" aria-label="Settings sections" style={{ marginBottom: 10 }}>
+                <button className={sec === 'layout' ? 'on' : ''} aria-pressed={sec === 'layout'} onClick={() => setSec('layout')}>Layout &amp; views</button>
                 <button className={sec === 'board' ? 'on' : ''} aria-pressed={sec === 'board'} onClick={() => setSec('board')}>Board</button>
                 <button className={sec === 'devices' ? 'on' : ''} aria-pressed={sec === 'devices'} onClick={() => setSec('devices')}>Devices &amp; library</button>
                 <button className={sec === 'autotag' ? 'on' : ''} aria-pressed={sec === 'autotag'} onClick={() => setSec('autotag')}>Auto-tagging</button>
               </div>
             )}
-            {sec === 'board' ? <BoardSettings phone={s.isMobile} /> : sec === 'devices' ? <DevicesSettings /> : sec === 'autotag' ? <AutotagSettingsPanel /> : <ShortcutsPanel rec={rec} setRec={setRec} note={note} />}
+            {sec === 'layout' ? <PhoneLayoutSettings /> : sec === 'board' ? <BoardSettings phone={s.isMobile} /> : sec === 'devices' ? <DevicesSettings /> : sec === 'autotag' ? <AutotagSettingsPanel /> : <ShortcutsPanel rec={rec} setRec={setRec} note={note} />}
           </div>
         </div>
       </div>
