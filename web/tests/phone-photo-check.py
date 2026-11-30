@@ -118,10 +118,10 @@ def main(py: str, shots: Path) -> None:
             for el in ph.locator(".pp-name > *").all():
                 assert el.bounding_box()["height"] < 26, "name and meta lines don't wrap"
             assert ph.locator(".pp-rate").bounding_box()["height"] <= 46, "rating and labels on one row"
-            expect(ph.locator(".pp-edit-main")).to_contain_text("on this phone")
+            expect(ph.locator(".pp-edit-main")).to_contain_text("on Desktop")  # phone-fixes-1: no "this phone" row
             expect(ph.locator(".pp-fold-b")).to_have_count(0)
             shot("phone-photo-top")
-            results.append("page top: 'n of N' header, 3:2 photo, one-line meta, one rating row, Edit 'on this phone', sections folded")
+            results.append("page top: 'n of N' header, 3:2 photo, one-line meta, one rating row, Edit 'on Desktop', sections folded")
             # stars: the current star again = 0 stars
             ph.get_by_label("Rate 3 stars").click()
             expect(ph.get_by_label("3 stars. Tap again for 0 stars")).to_be_visible()
@@ -140,14 +140,14 @@ def main(py: str, shots: Path) -> None:
             dlg = ph.get_by_role("dialog", name="Edit in darktable on")
             expect(dlg).to_be_visible()
             names = [r.inner_text().split("\n")[0] for r in dlg.get_by_role("radio").all()]
-            assert names == ["This phone", "Desktop", "Laptop"], names
-            expect(dlg.get_by_role("radio", name=re.compile("Laptop"))).to_contain_text("opens when it is back")
+            assert names == ["Desktop", "Laptop"], names
+            expect(dlg.get_by_role("radio", name=re.compile("Laptop"))).to_contain_text("offline")
             expect(dlg).to_contain_text("saved to the XMP right away")
             shot("phone-device-picker")
             ph.go_back()
             expect(dlg).to_have_count(0)
             expect(head.locator(".display")).to_have_text("1 of %d" % N)
-            results.append("device picker: this phone, Desktop (online), Laptop (offline); Back closes it, page stays")
+            results.append("device picker: Desktop (online), Laptop (offline); Back closes it, page stays")
             ph.get_by_label("Choose the device").click()
             dlg.get_by_role("radio", name=re.compile("Desktop")).click()
             expect(ph.locator(".pp-edit-main")).to_contain_text("on Desktop")

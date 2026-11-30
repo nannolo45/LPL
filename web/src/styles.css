@@ -11,6 +11,7 @@ body { background: var(--bg); color: var(--text); font: 13px/1.4 Inter, system-u
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 a { color: var(--accent); }
+img { image-orientation: from-image; }  /* an image with an EXIF orientation is drawn upright (fix 2) */
 .display { font-family: "Space Grotesk", Inter, system-ui, sans-serif; }
 .muted { color: var(--muted); }
 .soft { color: var(--soft); }
@@ -970,10 +971,10 @@ td.devcheckcell, th.devcheckcell { width: 34px; padding-right: 0; }
 .mlist.compact .mrow-th { flex-basis: 40px; width: 40px; height: 40px; border-radius: 4px; }
 .mlist.compact .mrow-n { font-size: 14px; }
 .mlist.compact .mrow-r { flex-direction: row; align-items: center; }
-.mtabs .mtabs-tabs .sq { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 20px; padding: 0 4px; border: 1.8px solid currentColor; border-radius: 5px; font-size: 11.5px; font-weight: 700; }
 .mtabs button { justify-content: flex-end; }
-.mtabs .mtabs-tabs { gap: 2px; padding-top: 4px; }
-.mtabs .mtabs-tabs .sq { height: 18px; }
+/* fix 4: "Tabs" like the other items, with a small count pill beside it */
+.mtabs-l { display: inline-flex; align-items: center; gap: 5px; }
+.mtabs-n { display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 15px; padding: 0 5px; border-radius: 8px; background: var(--accent); color: #1a1a1a; font-size: 10.5px; font-weight: 700; line-height: 1; }
 .mtabstrip { flex: 0 0 auto; display: flex; gap: 6px; padding: 6px 10px; overflow-x: auto; border-top: 1px solid var(--line); background: #1b1b1e; scrollbar-width: none; }
 .mtabstrip .chip { min-height: 34px; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; flex: 0 0 auto; }
 .backdrop.clear { background: rgba(0,0,0,.25); }
@@ -981,6 +982,10 @@ td.devcheckcell, th.devcheckcell { width: 34px; padding-right: 0; }
 .mmenu button { min-height: 46px; padding: 0 16px; border: 0; background: transparent; color: var(--text); font-size: 15px; text-align: left; }
 .mmenu button:active { background: #36363c; }
 .mfull { position: fixed; inset: 0; z-index: 32; background: var(--bg); display: flex; flex-direction: column; }
+/* the tabs overview leaves the bottom bar showing, with "Tabs" selected (fix 4) */
+.mfull.mtabsover { bottom: var(--mtabs-h, 0px); }
+.msnack { bottom: calc(var(--mtabs-h, 0px) + 12px); display: flex; align-items: center; gap: 12px; width: calc(100vw - 32px); padding: 8px 8px 8px 16px; }
+.msnack-undo { background: transparent; border: 0; color: #8a5a10; font-weight: 700; min-height: 36px; padding: 0 12px; }
 .mtabgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 4px 14px 8px; }
 .mtabcard { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: 12px; background: #222226; border: 2px solid transparent; color: inherit; text-align: left; min-width: 0; }
 .mtabcard.on { border-color: var(--accent); }
@@ -1006,14 +1011,16 @@ td.devcheckcell, th.devcheckcell { width: 34px; padding-right: 0; }
 .pp-name { gap: 2px; min-width: 0; }
 .pp-name b { font-size: 16px; }
 .pp-name .ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pp-rate { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.pp-rej { flex: 0 0 auto; width: 40px; height: 44px; border: 0; border-radius: 10px; background: transparent; color: #6a6a72; font-size: 18px; padding: 0; }
+.pp-rate { display: flex; flex-wrap: wrap; align-items: center; gap: 0 clamp(0px, 1vw, 4px); min-width: 0; }
+.pp-rej { flex: 0 0 auto; width: clamp(28px, 9.4vw, 40px); height: 44px; border: 0; border-radius: 10px; background: transparent; color: #6a6a72; font-size: 18px; padding: 0; }
 .pp-rej.on { color: #fff; background: var(--danger); }
 .pp-stars { display: inline-flex; flex: 0 0 auto; }
-.pp-stars .starbtn { font-size: 25px; width: 34px; height: 44px; padding: 0; }
-.pp-dots { display: inline-flex; margin-left: auto; flex: 0 1 auto; }
-.pp-dot { width: 28px; height: 44px; border: 0; background: transparent; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
-.pp-dot i { width: 16px; height: 16px; border-radius: 50%; display: block; opacity: .55; }
+.pp-stars .starbtn { font-size: clamp(20px, 6.4vw, 25px); width: clamp(26px, 8.4vw, 34px); height: 44px; padding: 0; }
+/* fix 3 (docs/phone-fixes-1.md): sizes shrink with the width so the row fits from 320 px; never clipped, the dots
+   wrap to a second line when even that is too narrow */
+.pp-dots { display: inline-flex; margin-left: auto; flex: 0 0 auto; }
+.pp-dot { width: clamp(22px, 6.9vw, 28px); height: 44px; border: 0; background: transparent; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.pp-dot i { width: clamp(13px, 4.4vw, 16px); height: clamp(13px, 4.4vw, 16px); border-radius: 50%; display: block; opacity: .55; }
 .pp-dot.on i { opacity: 1; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px #fff; }
 .pp-edit { display: flex; align-items: stretch; border-radius: 10px; overflow: hidden; background: var(--accent); color: #1a1a1a; min-height: 52px; }
 .pp-edit-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; border: 0; background: transparent; color: inherit; text-decoration: none; padding: 6px 12px; }

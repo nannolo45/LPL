@@ -1559,17 +1559,22 @@ async def put_xmp(pid: int, request: Request, checkout_ts: float = 0, agent: str
 
 
 @app.post("/api/photos/{pid}/preview")
-async def put_preview(pid: int, request: Request, version: Optional[int] = None):
+async def put_preview(pid: int, request: Request, version: Optional[int] = None, oriented: Optional[int] = None):
     """darktable's rendered JPEG replaces the embedded-preview thumbnails. version (R17): the rendering of that
-    version; LPL keeps one per version and shows the cover's on the tile."""
+    version; LPL keeps one per version and shows the cover's on the tile. A JPEG's own EXIF orientation tag is applied
+    (darktable's exports carry 1: already turned). oriented=0: the uploader says its render did NOT apply the camera's
+    orientation, so LPL turns it by the photo's orientation; absent or 1: stored as it comes (docs/phone-fixes-1.md)."""
     import io
     from PIL import Image
     n = _version_arg(version)
-    photo_row(pid)
+    r = photo_row(pid)
     data = await request.body()
     try:
         img = Image.open(io.BytesIO(data))
         img.load()
+        img = media.upright(img)  # a JPEG that still carries an orientation tag: turned here (previews keep no EXIF)
+        if oriented == 0:
+            img = media._rotate(img, r["orientation"])  # the uploader rendered without the camera's orientation
         media.save_previews(img.convert("RGB"), pid, n)
     except Exception as e:
         raise HTTPException(400, "bad image: %s" % e)

@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { Agent, api, Filters, Photo, SeriesFolder, SeriesInfo, SortLevel, Tag } from './api'
 import { keysOf } from './shortcuts'
 import { agentLabel, needsDeviceChoice } from './devices'
+import { closeTabsIn, reopenTabsIn, type ClosedTabs } from './phonetabs'
 
 export type View = 'grid' | 'list' | 'folders' | 'timeline' | 'board' | 'work' | 'send'
 export type Gran = 'day' | 'month' | 'year'
@@ -9,6 +10,8 @@ export type Gran = 'day' | 'month' | 'year'
 /** A tab: its own view, filters, sort and board, so several ways into the library can stay open side by side. */
 export interface TabState { view: View; sort: SortLevel[]; group: boolean; gran: Gran; filters: Filters; boardSeries: number | null }
 export interface WTab { id: string; title?: string; st: TabState }
+/** Closed tabs as Undo brings them back: the tabs with their state, plus what each kept beside it in this browser. */
+export type ClosedTabSet = ClosedTabs<WTab> & { folder: Record<string, string>; scroll: [string, { q: string; lay: string; top: number; n: number }][] }
 const newTabId = () => 't' + Math.random().toString(36).slice(2, 9)
 
 interface Saved { view: View; sort: SortLevel[]; group: boolean; gran: Gran; filters: Filters; thumb: number }
@@ -34,6 +37,9 @@ export interface Store {
   switchTab: (id: string) => void
   newTab: (st?: Partial<TabState>, title?: string) => string
   closeTab: (id: string) => void
+  /** close several tabs at once (the last tab stays); returns what reopenTabs needs for Undo */
+  closeTabs: (ids: string[]) => ClosedTabSet | null
+  reopenTabs: (c: ClosedTabSet) => void
   renameTab: (id: string, title: string) => void
   moveTab: (id: string, toIndex: number) => void
   liveTab: () => TabState
@@ -341,14 +347,29 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setActiveTab(tab.id); applyTab(tab.st)
     return tab.id
   }
-  const closeTab = (id: string) => {
-    if (tabs.length <= 1) return
-    const i = tabs.findIndex(t => t.id === id)
-    const rest = tabs.filter(t => t.id !== id)
-    try { localStorage.removeItem('lpl.folder.' + id) } catch { /* ignore */ }
-    for (const k of libScroll.keys()) if (k.startsWith(id + ' ')) libScroll.delete(k)
-    if (id === activeTab) { const next = rest[Math.min(i, rest.length - 1)]; setTabs(rest); setActiveTab(next.id); applyTab(next.st) }
-    else setTabs(rest)
+  const closeTabs = (ids: string[]): ClosedTabSet | null => {
+    const live = liveTab()
+    const cur = tabs.map(t => (t.id === activeTab ? { ...t, st: live } : t))
+    const r = closeTabsIn(cur, activeTab, ids)
+    if (!r) return null
+    const folder: Record<string, string> = {}
+    const scroll: ClosedTabSet['scroll'] = []
+    for (const t of r.closed.tabs) {
+      try { const v = localStorage.getItem('lpl.folder.' + t.id); if (v != null) folder[t.id] = v; localStorage.removeItem('lpl.folder.' + t.id) } catch { /* ignore */ }
+      for (const [k, v] of [...libScroll.entries()]) if (k.startsWith(t.id + ' ')) { scroll.push([k, v]); libScroll.delete(k) }
+    }
+    setTabs(r.rest)
+    if (r.active !== activeTab) { setActiveTab(r.active); applyTab(r.rest.find(t => t.id === r.active)!.st) }
+    return { ...r.closed, folder, scroll }
+  }
+  const closeTab = (id: string) => { closeTabs([id]) }
+  const reopenTabs = (c: ClosedTabSet) => {
+    for (const [id, v] of Object.entries(c.folder)) try { localStorage.setItem('lpl.folder.' + id, v) } catch { /* ignore */ }
+    for (const [k, v] of c.scroll) libScroll.set(k, v)
+    const live = liveTab()
+    setTabs(ts => reopenTabsIn(ts.map(t => (t.id === activeTab ? { ...t, st: live } : t)), c))
+    const back = c.tabs.find(t => t.id === c.active)
+    if (back && back.id !== activeTab) { setActiveTab(back.id); applyTab(back.st) }
   }
   const renameTab = (id: string, title: string) => setTabs(ts => ts.map(t => (t.id === id ? { ...t, title: title.trim() || undefined } : t)))
   const moveTab = (id: string, to: number) => setTabs(ts => { const n = ts.filter(t => t.id !== id); const t = ts.find(x => x.id === id)!; n.splice(Math.max(0, Math.min(to, n.length)), 0, t); return n })
@@ -368,7 +389,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }
 
   const value: Store = {
-    isMobile, showPhotos, tabs, activeTab, switchTab, newTab, closeTab, renameTab, moveTab, liveTab, view, setView, sort, setSort, group, setGroup, gran, setGran, filters, patchFilters, clearFilters,
+    isMobile, showPhotos, tabs, activeTab, switchTab, newTab, closeTab, closeTabs, reopenTabs, renameTab, moveTab, liveTab, view, setView, sort, setSort, group, setGroup, gran, setGran, filters, patchFilters, clearFilters,
     thumb, setThumb, seed, reshuffle: () => setSeed(s => s + 1), items, total, loading, loadMore, reload, itemsKey,
     sel, setSel, clickSelect, selPhotos, selectAll, mergePhotos, meta, tags, reloadTags, facets, hidePhotos, series, reloadSeries, seriesFolders,
     agents, status, isLocal: status?.mode === 'local', sendIds, setSendIds, editInDarktable, devicePick, closeDevicePick: () => setDevicePick(null), editOn, toast, toastMsg, viewer, setViewer, boardSeries, setBoardSeries,

@@ -332,8 +332,68 @@ def prioritize(ids) -> None:
     _enqueue(rows, 0)
 
 
+UPRIGHT_KEY = "previews_upright_v2"
+
+
+def fix_sideways_previews() -> int:
+    """Previews stored sideways (docs/phone-fixes-1.md fix 2) are made again from the original: their files go and the
+    photo's preview is queued; a version's own sideways preview goes too (the photo's shows until that version is
+    rendered again). Only previews that are provably the unturned original (media.unturned_render: the photo's EXIF
+    orientation turns it and the preview has exactly the original's ratio, in the original's direction). Nothing is
+    rotated in place. Returns how many photos were affected."""
+    from PIL import Image
+    c = db.conn()
+    rows = c.execute("SELECT id, width, height, orientation FROM photos WHERE orientation IN (5,6,7,8) AND width>0 AND height>0").fetchall()
+    has_versions = bool(c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='photo_versions'").fetchone())
+    fixed = []
+    for r in rows:
+        ns = [0]
+        if has_versions:
+            ns += [v["n"] for v in c.execute("SELECT n FROM photo_versions WHERE photo_id=? AND n>0", (r["id"],)).fetchall()]
+        bad = []
+        for n in ns:
+            t, l = media.preview_paths(r["id"], n)
+            f = l if l.is_file() else t
+            if not f.is_file():
+                continue
+            try:
+                with Image.open(f) as im:
+                    size = im.size
+            except Exception:
+                continue
+            if media.unturned_render(size, r["width"], r["height"], r["orientation"]):
+                bad.append(n)
+        if not bad:
+            continue
+        for n in bad:
+            for f in media.preview_paths(r["id"], n):
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+        fixed.append((r["id"], 0 in bad, [n for n in bad if n]))
+    if fixed:
+        with db.write_lock:
+            for pid, main, vs in fixed:
+                if main:
+                    c.execute("UPDATE photos SET preview_state=0, preview_ver=preview_ver+1 WHERE id=?", (pid,))
+                else:
+                    c.execute("UPDATE photos SET preview_ver=preview_ver+1 WHERE id=?", (pid,))
+                for n in vs:
+                    c.execute("UPDATE photo_versions SET preview_ver=preview_ver+1 WHERE photo_id=? AND n=?", (pid, n))
+            c.commit()
+        log.info("previews: %d photo(s) were shown sideways; made again from the original", len(fixed))
+    return len(fixed)
+
+
 def start_background() -> None:
     def loop():
+        if db.get_setting(UPRIGHT_KEY) != "1":  # once per library
+            try:
+                fix_sideways_previews()
+            except Exception:  # pragma: no cover
+                log.exception("checking previews for sideways ones failed")
+            db.set_setting(UPRIGHT_KEY, "1")
         scan()
         while config.scan_interval > 0:
             time.sleep(config.scan_interval)

@@ -107,14 +107,54 @@ def preview_paths(photo_id: int, version: int = 0):
     return sub / (k + "_t.jpg"), sub / (k + "_l.jpg")
 
 
+# EXIF orientation 1..8 -> what turns the stored pixels upright (2, 4, 5, 7 are mirrored).
+_TRANSPOSE = {2: (Image.Transpose.FLIP_LEFT_RIGHT,), 3: (Image.Transpose.ROTATE_180,), 4: (Image.Transpose.FLIP_TOP_BOTTOM,),
+              5: (Image.Transpose.TRANSPOSE,), 6: (Image.Transpose.ROTATE_270,), 7: (Image.Transpose.TRANSVERSE,),
+              8: (Image.Transpose.ROTATE_90,)}
+
+
 def _rotate(img: Image.Image, orientation: int) -> Image.Image:
-    if orientation == 3:
-        return img.rotate(180, expand=True)
-    if orientation == 6:
-        return img.rotate(270, expand=True)
-    if orientation == 8:
-        return img.rotate(90, expand=True)
+    for t in _TRANSPOSE.get(int(orientation or 1), ()):
+        img = img.transpose(t)
     return img
+
+
+def exif_orientation(img: Image.Image) -> int:
+    """The image's own EXIF orientation tag (1 when there is none or it can't be read)."""
+    try:
+        v = int(img.getexif().get(0x0112, 1) or 1)
+        return v if 1 <= v <= 8 else 1
+    except Exception:
+        return 1
+
+
+def upright(img: Image.Image) -> Image.Image:
+    """Turn an image upright by its own EXIF orientation tag (previews are saved without EXIF, so a tag that is not
+    applied here is lost and the photo shows sideways)."""
+    if exif_orientation(img) == 1:
+        return img
+    try:
+        return ImageOps.exif_transpose(img)
+    except Exception:
+        return _rotate(img, exif_orientation(img))
+
+
+def turns(orientation) -> bool:
+    """EXIF orientations 5 to 8 swap width and height."""
+    return int(orientation or 1) in (5, 6, 7, 8)
+
+
+def unturned_render(preview_size, width, height, orientation) -> bool:
+    """A stored preview that is exactly the unturned original: the photo's EXIF orientation turns it (5 to 8) and the
+    preview has the original's own width / height ratio (within 1 %) in the original's direction. Used only to find
+    previews made before the orientation was applied; they are then made again from the original, never rotated in
+    place (a crop to the same ratio would be indistinguishable, and the original's preview is always right)."""
+    if not turns(orientation) or not width or not height or width == height:
+        return False
+    pw, ph = preview_size
+    if not pw or not ph or pw == ph or (pw > ph) != (width > height):
+        return False
+    return abs((pw / ph) / (width / height) - 1) <= 0.01
 
 
 def _embedded_jpeg_exiftool(path: Path) -> Optional[bytes]:
@@ -155,18 +195,13 @@ def load_image(path: Path, ext: str, orientation: int) -> Image.Image:
                 raise RuntimeError("no preview found")
             img = Image.open(io.BytesIO(data))
             img.load()
-        has_exif_orient = False
-        try:
-            has_exif_orient = img.getexif().get(0x0112, 1) not in (None, 1)
-        except Exception:
-            pass
-        if has_exif_orient:
-            img = ImageOps.exif_transpose(img)
-        else:
-            img = _rotate(img, orientation)
+        # the embedded preview's own tag if it has one, otherwise the camera's orientation (exiftool, of the RAW)
+        img = upright(img) if exif_orientation(img) != 1 else _rotate(img, orientation)
         return img.convert("RGB")
     img = Image.open(str(path))
-    img = ImageOps.exif_transpose(img)
+    img.load()
+    # the file's own tag; exiftool's value (orientation) when Pillow could not read one, e.g. a tag only in XMP
+    img = upright(img) if exif_orientation(img) != 1 else _rotate(img, orientation)
     return img.convert("RGB")
 
 

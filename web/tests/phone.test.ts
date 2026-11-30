@@ -42,3 +42,27 @@ test('tabs on the phone', () => {
   assert.match(phoneSpot('send', null).note!, /Send to NAS/)
   assert.equal(phoneSpot('grid', null).note, undefined)
 })
+
+// ------------------------------------------------------------ closing tabs with Undo (docs/phone-fixes-1.md fix 5)
+import { closeTabsIn, reopenTabsIn, pickPhoneTabs } from '../src/phonetabs.ts'
+test('close tabs: the rest, the next open tab, Undo puts them back in place', () => {
+  const T = ['a', 'b', 'c', 'd'].map(id => ({ id, st: id.toUpperCase() }))
+  const r = closeTabsIn(T, 'b', ['b'])!
+  assert.deepEqual(r.rest.map(t => t.id), ['a', 'c', 'd'])
+  assert.equal(r.active, 'c')                                       // the next one
+  assert.equal(closeTabsIn(T, 'd', ['d'])!.active, 'c')            // the last: the one before
+  assert.deepEqual(reopenTabsIn(r.rest, r.closed).map(t => t.id), ['a', 'b', 'c', 'd'])
+  const o = closeTabsIn(T, 'c', ['a', 'b', 'd'])!                  // close others
+  assert.deepEqual(o.rest.map(t => t.id), ['c']); assert.equal(o.active, 'c')
+  assert.deepEqual(reopenTabsIn(o.rest, o.closed), T)               // with their state
+  assert.equal(closeTabsIn(T, 'a', ['a', 'b', 'c', 'd']), null)    // the last tab stays
+  assert.equal(closeTabsIn(T, 'a', ['zz']), null)
+  // a tab opened meanwhile stays; reopening twice adds nothing
+  const again = reopenTabsIn([...r.rest, { id: 'e', st: 'E' }], r.closed)
+  assert.deepEqual(again.map(t => t.id), ['a', 'b', 'c', 'd', 'e'])
+  assert.deepEqual(reopenTabsIn(again, r.closed).map(t => t.id), ['a', 'b', 'c', 'd', 'e'])
+})
+test('phone state of closed tabs is kept for Undo', () => {
+  assert.deepEqual(pickPhoneTabs({ 'a/lib': { layout: 'list' }, 'b/lib': { scroll: 5 }, 'b/folders': { perRowUp: 3 } }, ['b']),
+    { 'b/lib': { scroll: 5 }, 'b/folders': { perRowUp: 3 } })
+})

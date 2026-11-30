@@ -61,3 +61,42 @@ export function copyPhoneTabs(m: PhoneTabs, from: string, to: string): PhoneTabs
   for (const k of Object.keys(m)) if (k.split('/')[0] === from) out[to + k.slice(from.length)] = { ...m[k] }
   return out
 }
+
+// ------------------------------------------------------------ closing tabs with Undo (docs/phone-fixes-1.md fix 5)
+/** What Undo needs to bring closed tabs back: the tabs (with their state), the order before and the tab that was open. */
+export interface ClosedTabs<T extends { id: string }> { tabs: T[]; order: string[]; active: string }
+
+/** Close these tabs: the rest, the tab open afterwards (the next one after the open tab if that was closed, else the
+ *  one before) and what Undo needs. null when nothing would close or no tab would be left. */
+export function closeTabsIn<T extends { id: string }>(tabs: T[], active: string, ids: string[]): { rest: T[]; active: string; closed: ClosedTabs<T> } | null {
+  const gone = new Set(ids.filter(id => tabs.some(t => t.id === id)))
+  if (!gone.size) return null
+  const rest = tabs.filter(t => !gone.has(t.id))
+  if (!rest.length) return null
+  let next = active
+  if (gone.has(active)) {
+    const i = tabs.findIndex(t => t.id === active)
+    next = (tabs.slice(i + 1).find(t => !gone.has(t.id)) || tabs.slice(0, Math.max(0, i)).reverse().find(t => !gone.has(t.id)) || rest[0]).id
+  }
+  return { rest, active: next, closed: { tabs: tabs.filter(t => gone.has(t.id)), order: tabs.map(t => t.id), active } }
+}
+
+/** Undo: each closed tab goes back after the nearest tab before it (in the old order) that is still open. */
+export function reopenTabsIn<T extends { id: string }>(tabs: T[], c: ClosedTabs<T>): T[] {
+  const out = [...tabs]
+  for (const t of c.tabs) {
+    if (out.some(x => x.id === t.id)) continue
+    const k = c.order.indexOf(t.id)
+    let at = 0
+    for (let j = k - 1; j >= 0; j--) { const p = out.findIndex(x => x.id === c.order[j]); if (p >= 0) { at = p + 1; break } }
+    out.splice(at, 0, t)
+  }
+  return out
+}
+
+/** The phone state of some tabs (every page), to keep while Undo is offered. */
+export function pickPhoneTabs(m: PhoneTabs, ids: string[]): PhoneTabs {
+  const out: PhoneTabs = {}
+  for (const k of Object.keys(m)) if (ids.includes(k.split('/')[0])) out[k] = { ...m[k] }
+  return out
+}

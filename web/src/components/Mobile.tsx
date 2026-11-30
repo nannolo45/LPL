@@ -14,7 +14,8 @@ import { buildTree, folderSubtree, targetName, targetOf } from '../seriesnav'
 import { useSeriesOps } from '../seriesops'
 import { DevicesIconPhone } from './DevicesIndicator'
 import { SettingsDialog, SettingsSection } from './Shortcuts'
-import { EditOnPhone, useListTitle } from './PhoneEdit'
+import { useListTitle } from './PhoneEdit'
+import { EditOnDevice } from './DeviceSheet'
 import { PhonePhotoPage } from './PhonePhoto'
 import { selectionIds, takeDeepLink } from '../devices'
 import { useBackLayer } from '../back'
@@ -211,17 +212,19 @@ export function MobileApp() {
         <div className="row" style={{ padding: '8px 14px', background: '#222226', borderTop: '1px solid var(--line)' }}>
           <span className="grow">{s.sel.length} selected</span>
           <button className="btn primary big" onClick={() => setSheet('edit')}>Rate & tag</button>
-          <button className="btn big" onClick={() => s.editInDarktable(s.sel)}>darktable</button>
           <button className="btn big" title="Collect them to place into a series' Strip later" onClick={() => { const n = tray.add(selectionIds(s.items.map(x => x.id), s.sel)); s.toast(n ? `${n} added to the tray · open a series as Strip to place them` : 'Already in the tray') }}>Tray</button>
           {(() => { const ids = selectionIds(s.items.map(x => x.id), s.sel)  // only the selected photos
-            return <EditOnPhone ids={ids} start={ids[0]} series={list.series} title={list.title} label="This phone" /> })()}
+            // fix 1: the same device picker as the photo page (devices by name, the last one used preselected)
+            return <EditOnDevice ids={ids} start={ids[0]} series={list.series} title={list.title} label="darktable" /> })()}
         </div>
       )}
       {lay.tabsWhere === 'strip' && <TabsStrip onOverview={() => setTabsOpen(true)} />}
       <nav className="mtabs">
-        {barItems.map(([k, l, on, go]) => <button key={k} className={on ? 'on' : ''} aria-current={on ? 'page' : undefined} onClick={go}><i />{l}</button>)}
+        {barItems.map(([k, l, on, go]) => { const sel = on && !tabsOpen
+          return <button key={k} className={sel ? 'on' : ''} aria-current={sel ? 'page' : undefined} onClick={() => { setTabsOpen(false); go() }}><i />{l}</button> })}
         {lay.tabsWhere === 'bar' && (
-          <button className="mtabs-tabs" aria-label={`Tabs: ${s.tabs.length} open`} onClick={() => setTabsOpen(true)}><span className="sq">{s.tabs.length}</span>tabs</button>
+          <button className={'mtabs-tabs' + (tabsOpen ? ' on' : '')} aria-current={tabsOpen ? 'page' : undefined} aria-label={`Tabs: ${s.tabs.length} open`}
+            onClick={() => setTabsOpen(!tabsOpen)}><i /><span className="mtabs-l">Tabs<span className="mtabs-n" aria-hidden="true">{s.tabs.length}</span></span></button>
         )}
       </nav>
       {menu && <MenuSheet items={menuItems} onClose={() => setMenu(false)} />}
