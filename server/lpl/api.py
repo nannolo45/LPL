@@ -1568,18 +1568,70 @@ async def put_preview(pid: int, request: Request, version: Optional[int] = None)
 
 # ---------------------------------------------------------------- exports (R18, docs/exports-r18.md)
 @app.post("/api/photos/{pid}/exports")
-async def put_export(pid: int, request: Request, agent: str = "", version: Optional[int] = None, name: str = "", size: Optional[int] = None):
+async def put_export(pid: int, request: Request, agent: str = "", version: Optional[int] = None, name: str = "",
+                     size: Optional[int] = None, upload_id: Optional[str] = None):
     """A file the darktable app exported: streamed to disk (never held in memory), stored under the exports folder in
-    the photo's folder path, a name that is taken gets ' (2)'. size (optional) = the bytes the sender means to send."""
+    the photo's folder path, a name that is taken gets ' (2)'. size (optional) = the bytes the sender means to send.
+    upload_id (optional, R20): the sender's id of this upload; a repeat of a stored (agent, upload_id) answers the same
+    export with "repeat": true and stores nothing."""
     if config.local:
         raise HTTPException(400, "this is a local library, not the NAS")
     n = _version_arg(version)
     r = photo_row(pid)
+    if upload_id is not None and not exports.UPLOAD_ID_RE.match(upload_id):
+        raise HTTPException(400, "bad upload_id")
     try:
         name = exports.clean_name(name or request.headers.get("x-file-name", ""))
         d = exports.target_dir(r["relpath"])
     except ValueError as e:
         raise HTTPException(400, str(e))
+    ag = agent[:80] if agent else None
+    if not upload_id:
+        return await _store_export(request, pid, n, name, d, size, ag, None)
+    async with _upload_lock(ag, upload_id):  # two requests with one pair at once: the second waits, then is a repeat
+        with db.write_lock:
+            old = exports.by_upload_id(ag, upload_id)
+            if old is not None and not exports.path_of(old["path"]).is_file():
+                exports.forget_upload_id(old["id"])  # its file was deleted: store it again as new
+                db.conn().commit()
+                old = None
+        if old is None:
+            return await _store_export(request, pid, n, name, d, size, ag, upload_id)
+        if old["photo_id"] != pid or (size is not None and size != old["size"]):
+            return JSONResponse({"error": "upload_id_conflict"}, status_code=409)
+        total = 0
+        async for chunk in request.stream():  # drain the body, write nothing
+            total += len(chunk)
+        if size is None and total != old["size"]:
+            return JSONResponse({"error": "upload_id_conflict"}, status_code=409)
+        log.info("export %d: repeated upload from %s answered again", old["id"], ag or "?")
+        return {"export_id": old["id"], "path": old["path"], "repeat": True}
+
+
+_upload_locks: Dict[Any, Any] = {}
+
+
+class _upload_lock:
+    """One asyncio lock per (agent, upload_id) while an upload with that pair runs; dropped when nobody holds it."""
+    def __init__(self, agent: Optional[str], upload_id: str):
+        self.key = (agent or "", upload_id)
+
+    async def __aenter__(self):
+        import asyncio
+        ent = _upload_locks.setdefault(self.key, [asyncio.Lock(), 0])
+        ent[1] += 1
+        await ent[0].acquire()
+
+    async def __aexit__(self, *exc):
+        ent = _upload_locks[self.key]
+        ent[0].release()
+        ent[1] -= 1
+        if ent[1] == 0:
+            del _upload_locks[self.key]
+
+
+async def _store_export(request: Request, pid: int, n: int, name: str, d: Path, size: Optional[int], agent: Optional[str],
+                        upload_id: Optional[str]):
     fmt = exports.FORMATS[name.rsplit(".", 1)[-1].lower()]
     d.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".lpl-export-", dir=str(d))
@@ -1598,7 +1650,12 @@ async def put_export(pid: int, request: Request, agent: str = "", version: Optio
         if size is not None and total != size:
             raise HTTPException(400, "upload incomplete (%d of %d bytes)" % (total, size))
         with db.write_lock:
-            out = exports.add(pid, n, Path(tmp), d, name, total, agent[:80] if agent else None)
+            if upload_id and exports.by_upload_id(agent, upload_id) is not None:  # belt and braces: the unique index
+                old = exports.by_upload_id(agent, upload_id)
+                if old["photo_id"] == pid and old["size"] == total:
+                    return {"export_id": old["id"], "path": old["path"], "repeat": True}
+                return JSONResponse({"error": "upload_id_conflict"}, status_code=409)
+            out = exports.add(pid, n, Path(tmp), d, name, total, agent, upload_id)
             db.conn().commit()
     finally:
         if os.path.exists(tmp):

@@ -281,6 +281,8 @@ def migrate(c: sqlite3.Connection) -> None:
     shared.migrate(c)
     from . import luts  # the LUT folder (R19)
     luts.migrate(c)
+    from . import exports  # photo_exports.upload_id (R20)
+    exports.migrate(c)
     c.commit()
 
 
