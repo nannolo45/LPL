@@ -75,3 +75,16 @@ Today's LPL dark theme and accent; 44 px touch targets; no new dependencies.
 - Devices dot: green idle, amber sending / stopping / waiting, red a transfer stopped, none when all devices are offline.
 - Tests: `web/tests/phonelayout.test.ts`; rendered check with screenshots: `web/tests/phone-library-check.py`
   (`docs/shots/phone-library/`).
+
+## Follow-up (owner, 30 Nov 2026): answers to the open questions
+Branch `phone-layout-followup` from `main`.
+1. **Devices dot when every device is offline: show it, grey** (offline is not an error). Keep green / amber / red as
+   they are; grey only when no device is online and nothing is failing.
+2. **Board gets layout settings** in Settings › Layout & views (phone): photo size on the board (small / medium / large
+   or a slider), show file names on photos, show stars and labels, snap to grid on/off if the board has it. Each tab
+   remembers its value like the other pages. Its existing Board settings move into this page (one place), with a link
+   left where they were if that place is still used on the desktop.
+3. **Folders gets a tile size**: tiles per row upright (1–4) and sideways (2–8) and whether the cover shows the folder's
+   photo count and date range. The toolbar's − n/row + control works on the Folders page too (it changes tiles per
+   row there).
+Tests for each; screenshots added to `docs/shots/phone-library/`; Docker and Windows agent runs green.
