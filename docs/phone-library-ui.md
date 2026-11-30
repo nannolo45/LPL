@@ -17,7 +17,7 @@ Branch `phone-library-ui` from `main`. One PR (or a few small ones, in this orde
 - **Select** leaves the header: long press on a photo starts selection (as the desktop's selection model allows), or
   "Select…" in the menu. Selection keeps today's actions bar.
 
-## 2. View toolbar (one row under the header, never wraps)
+## 2. View toolbar (one row under the header, never wraps; owner 30 Nov: grid/list switch on the left, Sort and Filters on the right)
 - **Sort** pill showing the active sort in short words ("⇅ date ↓", "⇅ date ↑ › name" for multi-level), opens today's
   Sort sheet. **Filters** pill: "⚲ Filters" when none, otherwise a short summary ("⚲ ★4+", "⚲ 3 filters"), accent
   outline when any filter is active, opens today's Filter sheet. If both don't fit, the sort label ellipsizes first.
