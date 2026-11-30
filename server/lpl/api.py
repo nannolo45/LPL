@@ -14,7 +14,7 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import db, edits, exports, media, query, scanner, versions, xmp
+from . import db, edits, exports, media, query, scanner, tokens, versions, xmp
 from .config import RAW_EXTS  # which formats are RAW (the Format filter groups by it)
 from .config import config
 
@@ -33,13 +33,26 @@ def _token() -> str:
     return hashlib.sha256((salt + config.password).encode()).hexdigest()
 
 
+def _is_shared(tok: str) -> bool:
+    """The shared password or the web login token (constant-time)."""
+    return bool(tok) and any(secrets.compare_digest(tok.encode(), t.encode()) for t in (_token(), config.password))
+
+
 @app.middleware("http")
 async def auth_mw(request: Request, call_next):
     path = request.url.path
+    request.state.device = None
     if config.password and path.startswith("/api/") and path not in ("/api/login", "/api/auth", "/api/auth/token", "/api/auth/check"):
-        tok = request.cookies.get("lpl_token") or request.headers.get("x-lpl-token")
-        if tok not in (_token(), config.password):
-            return JSONResponse({"detail": "login required"}, status_code=401)
+        cookie = request.cookies.get("lpl_token") or ""
+        tok = request.headers.get("x-lpl-token") or ""
+        if not (_is_shared(cookie) or _is_shared(tok)):
+            dev = tokens.check(tok)  # R7: a device's own token
+            if dev is None:
+                return JSONResponse({"detail": "login required"}, status_code=401)
+            ag = request.query_params.get("agent")
+            if ag is not None and ag != dev["agent"]:
+                return JSONResponse({"detail": "this key belongs to another device"}, status_code=403)
+            request.state.device = dev
     return await call_next(request)
 
 
@@ -54,12 +67,16 @@ def auth_status(request: Request):
 @app.get("/api/auth/token")
 def auth_token(request: Request):
     """Is the x-lpl-token header right? Only the header counts (not the login cookie), so an app can check a
-    password before it uses it. 200 {"ok": true, "required": ...} or 401 like every other call."""
+    password before it uses it. 200 {"ok": true, "required": ..., "kind": "password" | "device"} or 401 like every
+    other call."""
     if not config.password:
         return {"required": False, "ok": True}
     tok = request.headers.get("x-lpl-token") or ""
-    if any(secrets.compare_digest(tok.encode(), t.encode()) for t in (_token(), config.password)):
-        return {"required": True, "ok": True}
+    if _is_shared(tok):
+        return {"required": True, "ok": True, "kind": "password"}
+    dev = tokens.check(tok)
+    if dev is not None:
+        return {"required": True, "ok": True, "kind": "device", "token_id": dev["id"], "agent": dev["agent"]}
     return JSONResponse({"detail": "login required"}, status_code=401)
 
 
@@ -1009,6 +1026,7 @@ app.include_router(transfers.router)
 app.include_router(identity.router)
 app.include_router(shared.router)
 app.include_router(luts.router)
+app.include_router(tokens.router)  # per-device tokens (R7)
 
 
 def list_agents() -> List[dict]:
@@ -1029,6 +1047,7 @@ def list_agents() -> List[dict]:
         out.append(d)
     transfers.decorate(out)  # caps, transfer, stopped, failed, folded
     identity.decorate(out)   # same_machine, renaming, merged_from
+    tokens.access_of(db.conn(), out)  # own key / shared password / key revoked (R7)
     return out
 
 
@@ -1069,10 +1088,13 @@ def agent_forget(aid: str):
 
 
 @app.post("/api/agents/heartbeat")
-def heartbeat(body: Dict[str, Any] = Body(...)):
+def heartbeat(request: Request, body: Dict[str, Any] = Body(...)):
     aid = str(body.get("id") or "")[:80]
     if not aid:
         raise HTTPException(400, "agent id required")
+    dev = getattr(request.state, "device", None)
+    if dev is not None and dev["agent"] != aid:
+        raise HTTPException(403, "this key belongs to another device")
     state = body.get("state") or {}
     if isinstance(state, dict):
         _clean_progress(state.get("working_set"))
@@ -1112,7 +1134,8 @@ def heartbeat(body: Dict[str, Any] = Body(...)):
         if stop_render:  # render jobs to stop (POST /api/previews/render/{jid}/stop), said until the job is done
             extra = {**extra, "stop_render": stop_render}
         if transfers.caps_of(c, aid):  # R18: what this server can do, for a device that announces caps (others: no new key)
-            extra = {**extra, "server_caps": exports.SERVER_CAPS + shared.SERVER_CAPS + luts.SERVER_CAPS}
+            extra = {**extra, "server_caps": exports.SERVER_CAPS + shared.SERVER_CAPS + luts.SERVER_CAPS
+                                    + tokens.SERVER_CAPS}
         c.commit()
     return {"jobs": out, "server_time": time.time(), **extra, **said}
 
