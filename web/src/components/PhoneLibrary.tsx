@@ -160,6 +160,7 @@ export function ViewBar({ layout, page, onSort, onFilter, setLayout }: {
 function Marks({ p, show }: { p: Photo; show: Shows }) {
   return (
     <>
+      {!!p.hidden && <span className="m-hid">hidden</span>}
       {show.labels && p.labels.length > 0 && <span className="m-labels">{p.labels.map(l => <span key={l} style={{ background: LABELS[l].c }} />)}</span>}
       {show.stars && p.rating > 0 && <span className="stars">{stars(p.rating)}</span>}
       {show.edited && !!p.edited && <span className="m-dt">dt</span>}
@@ -276,10 +277,10 @@ export function PhonePhotos({ pg, selecting, onOpen, onLong, seriesName }: {
       return (
         <div className={'mlist' + (compact ? ' compact' : '')}>
           {items.map(p => (
-            <button key={p.id} {...press(p)} className={'mrow ' + press(p).className} style={{ opacity: p.rating < 0 ? .45 : 1 }}>
+            <button key={p.id} {...press(p)} className={'mrow ' + press(p).className + (p.hidden ? ' hid' : '')} style={{ opacity: p.rating < 0 ? .45 : 1 }}>
               <span className="mrow-th"><Thumb p={p} /></span>
               <span className="mrow-t">
-                <span className="mrow-n ellipsis">{p.filename}{compact && p.taken ? <span className="muted"> · {fmtDay(p.taken)}</span> : null}</span>
+                <span className="mrow-n ellipsis">{!!p.hidden && <span className="m-hid inline">hidden</span>}{p.filename}{compact && p.taken ? <span className="muted"> · {fmtDay(p.taken)}</span> : null}</span>
                 {!compact && <span className="mrow-l ellipsis">{[p.taken ? fmtDay(p.taken) : '', p.camera, p.lens, p.aperture ? 'f/' + p.aperture : ''].filter(Boolean).join(' · ')}</span>}
                 {!compact && <span className="mrow-l ellipsis">{p.folder.split('/').pop()}{(p as any).series != null && seriesName((p as any).series) ? ' · ' + seriesName((p as any).series) : ''}</span>}
               </span>

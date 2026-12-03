@@ -44,7 +44,7 @@ export interface Photo {
   /** board and strip only: the number shown on the photo (its place among the series' visible photos) and its series */
   num?: number | null
   series_id?: number | null
-  series?: { id: number; name: string; folder_id?: number | null; folder?: string | null; path?: string[]; color?: string; num?: number | null; count?: number }[]
+  series?: { id: number; name: string; folder_id?: number | null; folder?: string | null; path?: string[]; color?: string; num?: number | null; count?: number; in_order?: boolean; hidden?: boolean }[]
   // photo detail only (GET /api/photos/{id})
   last_edit?: EditEvent | null
   version_list?: VersionInfo[]
@@ -331,6 +331,8 @@ export const api = {
   /** a strip dropped on another strip (drag: "s<id>" or "f<id>"): into a folder made of / around it; undo: a snapshot token */
   stripNest: (fid: number, drag: string, onto: number) => call<{ undo: number; folder: number; name: string }>('POST', `/api/series-folders/${fid}/strip/nest`, { drag, onto }),
   /** a linked series' strip: a new frame (op "new": label, into, ids) or a frame into another (op "nest": frame, into; null: out) */
+  /** photos of a series with no place in its order (a "maybe" pile) get one at the end (outside every frame) */
+  seriesPlace: (sid: number, ids: number[]) => call<{ ok: boolean; placed: number }>('POST', `/api/series/${sid}/place`, { ids }),
   stripFrames: (sid: number, body: { op: 'new' | 'nest' | 'move' | 'delete'; label?: string; frame?: number; into: number | null; before?: number | null; ids?: number[]; first?: boolean }) =>
     call<StripData & { undo: number }>('POST', `/api/series/${sid}/strip/frames`, body),
   snapshotRestore: (token: number) => call<{ ok: boolean; redo: number }>('POST', '/api/snapshots/restore', { token }),

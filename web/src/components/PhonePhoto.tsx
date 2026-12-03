@@ -157,6 +157,8 @@ export function PhonePhotoPage({ id, onBack, onNewTab, onOpenFolder, onOpenSerie
     ['Versions', () => reveal('[data-part="versions"]')],
     ['Edit record', () => reveal('[data-part="edits"]')],
     ['Open folder', () => onOpenFolder(p.folder)],
+    // hide from the library views (or show again); LPL only, the file stays
+    [p.hidden ? 'Unhide' : 'Hide', () => { s.hidePhotos([p.id], !p.hidden) }],
   ]
   const lw = lookWord(look)
   return (
@@ -173,7 +175,7 @@ export function PhonePhotoPage({ id, onBack, onNewTab, onOpenFolder, onOpenSerie
         </div>
         <div className="col" style={{ padding: '12px 16px 24px', gap: 14 }}>
           <div className="col pp-name">
-            <b className="ellipsis">{p.filename}</b>
+            <b className="ellipsis">{!!p.hidden && <span className="m-hid inline">hidden</span>}{p.filename}</b>
             {metaLine(p) && <span className="small muted ellipsis">{metaLine(p)}</span>}
             <span className="small muted ellipsis" title={p.folder}>{p.folder}</span>
           </div>

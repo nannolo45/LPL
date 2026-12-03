@@ -227,9 +227,11 @@ export function MobileApp() {
           : <WorkView />}
       </div>
       {selecting && s.sel.length > 0 && photo == null && !devices && (
-        <div className="row" style={{ padding: '8px 14px', background: '#222226', borderTop: '1px solid var(--line)' }}>
-          <span className="grow">{s.sel.length} selected</span>
+        <div className="row mselbar" style={{ padding: '8px 14px', background: '#222226', borderTop: '1px solid var(--line)' }}>
+          <span className="grow">{s.sel.length}<span className="muted"> sel.</span></span>
           <button className="btn primary big" onClick={() => setSheet('edit')}>Rate & tag</button>
+          {(() => { const ps = s.selPhotos, all = ps.length > 0 && ps.every(p => p.hidden)  // hide them from the library (or show them again)
+            return <button className="btn big" onClick={() => s.hidePhotos(s.sel, !all)}>{all ? 'Unhide' : 'Hide'}</button> })()}
           <button className="btn big" title="Collect them to place into a series' Strip later" onClick={() => { const n = tray.add(selectionIds(s.items.map(x => x.id), s.sel)); s.toast(n ? `${n} added to the tray · open a series as Strip to place them` : 'Already in the tray') }}>Tray</button>
           {(() => { const ids = selectionIds(s.items.map(x => x.id), s.sel)  // only the selected photos
             // fix 1: the same device picker as the photo page (devices by name, the last one used preselected)
