@@ -5,7 +5,7 @@ import { api, GroupInfo, Lane, Photo, SeriesFolder, StripData, Target, thumbUrl 
 import { useStore } from '../store'
 import { getSettings } from '../settings'
 import { actionFor, keysOf, typingIn, useShortcutsVersion } from '../shortcuts'
-import { buildTree, dropBefore, folderSubtree, movedLanes, num2, numAtSlot, renumber, slotAt } from '../seriesnav'
+import { buildTree, dropBefore, folderSubtree, keyOf, movedLanes, num2, numAtSlot, renumber, slotAt } from '../seriesnav'
 import { bumpSeries, MenuButton, MenuItem, SeriesOps, seriesRev, useSeriesRev } from '../seriesops'
 import { useBackLayer } from '../back'
 import { selectionIds } from '../devices'
@@ -137,6 +137,9 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
   const [folded, setFolded] = useState<number[]>(() => { try { const v = JSON.parse(localStorage.getItem('lpl.strip.folded') || '[]'); return Array.isArray(v) ? v : [] } catch { return [] } })
   const fold = (id: number) => setFolded(o => { const n = o.includes(id) ? o.filter(x => x !== id) : [...o, id]; try { localStorage.setItem('lpl.strip.folded', JSON.stringify(n)) } catch { /* ignore */ } return n })
   const [lifted, setLifted] = useState(false)   // a drag is on (the phone's Back lets go of it)
+  const [liftedPhotos, setLiftedPhotos] = useState(false)  // ... of photos: the "new strip" drop zone shows at the bottom
+  // a new strip (series) being named in place: in which folder, with which photos (dropped on "Drop here for a new strip")
+  const [naming, setNaming] = useState<{ folder: number; ids: number[]; ext: boolean } | null>(null)
   const root = useRef<HTMLDivElement>(null)
   const ghost = useRef<HTMLDivElement>(null)
   const mark = useRef<HTMLDivElement>(null)
@@ -356,11 +359,14 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
       let slot = els.length, top = 0, into: number | null = null, left = 0
       for (let i = 0; i < els.length; i++) {
         const b = els[i].getBoundingClientRect(), key = els[i].dataset.skey!
-        if (key[0] === 'f' && key !== d.from && d.y > b.top + b.height * .25 && d.y < b.bottom - b.height * .25) { into = +key.slice(1); slot = i; top = b.bottom + 1; left = b.left - rr.left + 22; break }
+        // most of a folder heading (all but its top fifth, which is "in front of it") drops into that folder
+        if (key[0] === 'f' && key !== d.from && d.y > b.top + b.height * .2 && d.y < b.bottom) { into = +key.slice(1); slot = i; top = b.bottom + 1; left = b.left - rr.left + 22; break }
         if (d.y < b.top + b.height / 2) { slot = i; top = b.top - 6; left = b.left - rr.left; break }
         top = b.bottom + 4
       }
       d.drop = { lane: '', slot, into }
+      // the folder it would go into lights up
+      els.forEach(el => { const hot = into != null && el.dataset.skey === 'f' + into; if (hot !== !!el.dataset.hot) { if (hot) el.dataset.hot = '1'; else delete el.dataset.hot } })
       if (m) { if (m.className !== 'strip-mark h') m.className = 'strip-mark h'; m.style.transform = `translate(${rr.left + Math.max(12, left)}px, ${top}px)`; m.style.width = rr.width - 12 - Math.max(12, left) + 'px'; m.style.height = ''; m.style.display = 'block' }
     } else if (d.kind === 'lane') {
       const secs = sections()
@@ -371,7 +377,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
       d.drop = { lane: '', slot }
       if (m) { if (m.className !== 'strip-mark h') m.className = 'strip-mark h'; m.style.transform = `translate(${rr.left + 12}px, ${top}px)`; m.style.width = rr.width - 24 + 'px'; m.style.height = ''; m.style.display = 'block' }
     } else {
-      const nz = d.ext ? root.current?.querySelector<HTMLElement>('.strip-new') : null
+      const nz = isFolder ? root.current?.querySelector<HTMLElement>('.strip-new.main') : null
       if (nz) {
         const b = nz.getBoundingClientRect()
         const inZone = d.x >= b.left && d.x <= b.right && d.y >= b.top - 8 && d.y <= b.bottom + 8
@@ -380,7 +386,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
           d.drop = { lane: '__new', slot: 0 }
           if (m) m.style.display = 'none'
           if (tip.current) {
-            const text = `${d.ids.length > 1 ? d.ids.length + ' photos' : d.label} → a new series`
+            const text = `${d.ids.length > 1 ? d.ids.length + ' photos' : d.label} → a new strip`
             if (tip.current.textContent !== text) tip.current.textContent = text
             tip.current.style.transform = `translate(${Math.min(window.innerWidth - tip.current.offsetWidth - 8, d.x + 22)}px, ${d.y - 10}px)`
           }
@@ -474,7 +480,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     }
     g.style.display = 'block'
     root.current?.setAttribute('data-dragging', '1')
-    setLifted(true)
+    setLifted(true); setLiftedPhotos(kind === 'photos')
     if (touch) try { navigator.vibrate?.(12) } catch { /* ignore */ }
     tick()
   }
@@ -488,9 +494,10 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     root.current?.removeAttribute('data-dragging')
     root.current?.querySelectorAll('[data-moving]').forEach(el => el.removeAttribute('data-moving'))
     root.current?.querySelectorAll<HTMLElement>('[data-hot]').forEach(el => { delete el.dataset.hot })
-    setLifted(false)
+    setLifted(false); setLiftedPhotos(false)
     if (!d || !commit || !d.drop) return
     const st = state.current
+    if (d.drop.lane === '__new') { setNaming({ folder: target.id, ids: d.ids, ext: !!d.ext }); return }  // named in place, then made
     if (d.ext) { dropIn(d.ids, d.drop.lane, d.drop.slot); return }
     if (d.kind === 'lane' && isFolder) {  // a series or a subfolder to another place in the tree (the server moves frames and tags)
       const els = srows(), key = d.from, id = +key.slice(1)
@@ -531,7 +538,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
   }
   // photos from outside the strip (the photo panel, the phone's tray) into a lane at a place, or into a new series
   const dropIn = async (ids: number[], laneKey: string, slot: number | null) => {
-    if (laneKey === '__new') { onNewSeries?.(ids); return }
+    if (laneKey === '__new') { setNaming({ folder: target.id, ids, ext: true }); return }
     const st = state.current
     const lane = st.lanes.find(l => l.key === laneKey)
     if (!lane || !ids.length) return
@@ -563,7 +570,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     if (tip.current) { tip.current.textContent = ''; tip.current.style.display = 'block' }
     g.style.display = 'block'
     root.current?.setAttribute('data-dragging', '1')
-    setLifted(true)
+    setLifted(true); setLiftedPhotos(true)
     tick()
   }
   if (ext) ext.current = {
@@ -747,12 +754,39 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
   }, [data != null])
   useEffect(() => () => cancelAnimationFrame(raf.current), [])
 
+  // ---- "+ New strip": an empty series (or one with the photos dropped on the zone), named in place
+  const newName = () => {
+    const taken = new Set(s.series.map(x => x.name))
+    let n = 'New strip'
+    for (let k = 2; taken.has(n); k++) n = 'New strip ' + k
+    return n
+  }
+  const makeStrip = async (raw: string | null) => {
+    const nm = naming
+    setNaming(null)
+    const v = (raw || '').trim()
+    if (!nm || !v) return
+    try {
+      await snapshot()
+      await api.seriesCreate(v, nm.ids, nm.folder)
+      if (nm.ext) { tray.remove(nm.ids); onAdded?.(nm.ids) }
+      if (phone) s.setSel([])
+      s.toast(nm.ids.length ? `New strip “${v}” with ${nm.ids.length} photo${nm.ids.length > 1 ? 's' : ''}` : `New strip “${v}”`)
+      s.reloadSeries(); s.reloadTags(); load(); told()
+    } catch (e: any) { s.toast(e.message); load() }
+  }
+  const newStrip = (folderId: number, main = false) => naming?.folder === folderId && (main || !naming.ids.length)
+    ? <div key={'new' + folderId} className={'strip-new-name' + (main ? '' : ' in')}><NameEdit value={newName()} label="Name of the new strip" onDone={makeStrip} /></div>
+    : null
+  // a strip or a folder as its own board
+  const openAsBoard = (t: Target) => { try { localStorage.setItem('lpl.seriesmode.' + keyOf(t), 'board') } catch { /* ignore */ } ops.open(t) }
   const laneMenu = (l: Lane): MenuItem[] | null => {
     if (!l.series) return canRename(l) && l.key !== 'all' ? [{ label: 'Rename frame', onClick: () => setEditKey(l.key) }] : null
     const x = s.series.find(y => y.id === l.series!.id)
     if (!x) return null
     const others = buildTree(s.series, s.seriesFolders).folders.filter(f => f.folder.id !== x.folder_id)
     return [
+      { label: 'Open as board', onClick: () => openAsBoard({ kind: 'series', id: x.id }) },
       { label: 'Open this series alone', onClick: () => ops.open({ kind: 'series', id: x.id }) },
       { label: 'Rename', onClick: () => setEditKey(l.key) },
       { label: 'Colour', swatches: { value: l.color, pick: c => ops.colorSeries(x, c) } },
@@ -764,7 +798,9 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     const f = s.seriesFolders.find(x => x.id === g.id)
     if (!f) return []
     return [
+      { label: 'Open as board', onClick: () => openAsBoard({ kind: 'folder', id: f.id }) },
       { label: 'Open this folder alone', onClick: () => ops.open({ kind: 'folder', id: f.id }) },
+      { label: 'New strip here', onClick: () => { if (folded.includes(f.id)) fold(f.id); setNaming({ folder: f.id, ids: [], ext: false }) } },
       { label: `New series in ${f.name}`, onClick: () => { ops.newSeries(f) } },
       { label: `New folder in ${f.name}`, onClick: () => { ops.newFolder(f) } },
       { label: 'Rename', onClick: () => setEditKey('g' + g.id) },
@@ -827,14 +863,25 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
         // a folder with subfolders: each subfolder's lanes together under a heading that folds, indented per depth
         const out: React.ReactNode[] = []
         let hide = -1  // rows deeper than this are inside a folded group
+        // an open subfolder ends with its own "+ New strip" (not a row of the tree: dragging lanes passes it by)
+        const open: { id: number; depth: number; name: string }[] = []
+        const close = (depth: number) => {
+          while (open.length && open[open.length - 1].depth >= depth) {
+            const o = open.pop()!
+            out.push(newStrip(o.id) || <button key={'new' + o.id} type="button" className="strip-new in" style={{ marginLeft: (o.depth + 1) * (phone ? 10 : 22) }}
+              onClick={() => setNaming({ folder: o.id, ids: [], ext: false })}>+ New strip in {o.name}</button>)
+          }
+        }
         for (const e of data.tree) {
           if (hide >= 0 && e.depth > hide) continue
           hide = -1
+          close(e.depth)
           if (e.series != null) { const l = lanes.find(x => x.series?.id === e.series); if (l) out.push(row(l, e.depth)); continue }
           const g = groups.find(x => x.id === e.folder)
           if (!g) continue
           const isFolded = folded.includes(g.id)
           if (isFolded) hide = e.depth
+          else open.push({ id: g.id, depth: e.depth, name: g.name })
           out.push(
             <div key={'g' + g.id} className={'strip-group' + (isFolded ? ' folded' : '')} role="group" aria-label={`Folder ${g.name}`} data-skey={'f' + g.id} data-parent={g.parent_id ?? undefined} data-depth={e.depth}
               style={{ marginLeft: e.depth * (phone ? 10 : 22), ...(g.color ? { borderColor: hexA(g.color, .6), background: hexA(g.color, .1) } : {}) }}>
@@ -852,9 +899,12 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
               <MenuButton label={`More for the folder ${g.name}: open, rename, colour, new series, delete`} items={groupMenu(g)} className="smore lane-more" />
             </div>)
         }
+        close(-1)
         return out
       })()}
-      {data && isFolder && !focusKey && <button type="button" className="strip-new" onClick={() => onNewSeries?.()}>{lifted ? `Drop here: a new series in ${name}` : `+ New series in ${name}`}</button>}
+      {data && isFolder && !focusKey && (newStrip(target.id, true) || (
+        <button type="button" className={'strip-new main' + (liftedPhotos ? ' drop' : '')} onClick={() => setNaming({ folder: target.id, ids: [], ext: false })}>
+          {liftedPhotos ? 'Drop here for a new strip' : `+ New strip in ${name}`}</button>))}
       {data && !isFolder && !all.length && <div className="muted" style={{ padding: '6px 2px' }}>No photos in this series yet. “+ Add photos” brings them in.</div>}
       {data && !(phone && (selHere.length > 0 || trayOn)) && (
         <div className="strip-hint">

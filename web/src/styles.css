@@ -1079,3 +1079,12 @@ td.devcheckcell, th.devcheckcell { width: 34px; padding-right: 0; }
 .mhead-tab-k { display: inline-block; margin-right: 4px; padding: 0 4px; border-radius: 4px; background: #2a2a2e; color: var(--muted); font-size: 10.5px; line-height: 15px; vertical-align: 1px; text-transform: uppercase; letter-spacing: .04em; }
 .mhead-dot { flex: 0 0 auto; }
 .mhead-sub > .ellipsis:last-child, .mhead-sub > .ellipsis:nth-last-child(2) { flex: 1 1 auto; }
+/* phone-strip-2: a folder heading a dragged lane would go into; "+ New strip" inside open folders and at the end;
+   while photos are lifted the end one stays in view as the drop zone for a new strip */
+.strip-group[data-hot] { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--accent-bg) !important; }
+.strip-new.in { padding: 6px 12px; font-size: 12px; border-style: dashed; opacity: .85; }
+.strip.phone .strip-new.in { margin: 4px 14px 6px; min-height: 36px; font-size: 13px; text-align: left; }
+.strip-new.main.drop { position: sticky; bottom: 8px; z-index: 6; min-height: 64px; border: 2px dashed var(--accent-line); color: var(--accent-text); background: #1f1f23; }
+.strip-new-name { padding: 4px 12px; border: 1px solid var(--accent-line); border-radius: 10px; }
+.strip.phone .strip-new-name { margin: 8px 14px; }
+.strip-new-name.in { margin-left: 22px; }
