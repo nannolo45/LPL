@@ -209,8 +209,9 @@ def main(py: str, shots: Path, browser_name: str) -> None:
                 dims = bar.evaluate("""e => ({sw: e.scrollWidth, cw: e.clientWidth, doc: document.documentElement.scrollWidth, vw: innerWidth,
                     btns: [...e.querySelectorAll('button, a')].map(b => { const r = b.getBoundingClientRect(); return [b.innerText.trim(), Math.round(r.left), Math.round(r.right), Math.round(r.height)] })})""")
                 print(dims)
-                check(dims["sw"] <= dims["cw"] and dims["doc"] <= dims["vw"], f"selection bar at {w} px: no horizontal overflow")
-                check(all(l >= 0 and r <= w and h >= 40 for _, l, r, h in dims["btns"]) and len(dims["btns"]) >= 4, f"selection bar at {w} px: every action inside the screen, at least 40 px high ({len(dims['btns'])} actions)")
+                # phone-fixes-2: one slim row whose buttons scroll sideways (the page itself never overflows)
+                check(dims["doc"] <= dims["vw"] and bar.bounding_box()["height"] <= 50, f"selection bar at {w} px: one slim row, no page overflow")
+                check(all(h >= 36 for _, l, r, h in dims["btns"]) and len(dims["btns"]) >= 4, f"selection bar at {w} px: at least 36 px high buttons ({len(dims['btns'])} actions)")
                 pg.screenshot(path=str(shots / f"06-selection-bar-{w}.png"))
                 pg.locator(".sth").first.tap(); time.sleep(0.2)
             check(not errors, "no page errors: " + "; ".join(errors))
