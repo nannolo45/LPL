@@ -8,9 +8,16 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json* ./
 RUN npm install --no-audit --no-fund
 COPY web/ ./
+# which build this is (set by the GitHub Actions workflow; "dev" when built by hand)
+ARG GIT_SHA=dev
+ARG BUILD_DATE=
+ENV GIT_SHA=$GIT_SHA BUILD_DATE=$BUILD_DATE
 RUN npm run build
 
 FROM python:3.12-slim
+ARG GIT_SHA=dev
+ARG BUILD_DATE=
+ENV LPL_GIT_SHA=$GIT_SHA LPL_BUILD_DATE=$BUILD_DATE
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     PHOTO_ROOT=/photos DATA_DIR=/data WEB_DIR=/app/web_dist PORT=8080
 # tzdata: the time zones, so TZ in docker-compose.yml works (slim images may come without them)

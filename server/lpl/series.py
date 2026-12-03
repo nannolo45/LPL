@@ -652,7 +652,8 @@ def link_snapshot(c, kind: str, tid: int) -> int:
     """kind "s" (a top-level series) or "f" (a folder). Returns the token for restore."""
     if kind == "s":
         snap = {"kind": "s", "id": tid, "linked": api._series(tid)["linked"], "items": _rows(c, "SELECT * FROM series_items WHERE series_id=?", (tid,)),
-                "sframes": _rows(c, "SELECT * FROM series_frames WHERE series_id=?", (tid,))}
+                "sframes": _rows(c, "SELECT * FROM series_frames WHERE series_id=?", (tid,)),
+                "sshapes": _rows(c, "SELECT * FROM series_shapes WHERE series_id=?", (tid,))}
     else:
         sids = [x["id"] for x in series_under(c, tid)]
         q = ",".join("?" * len(sids))
@@ -687,6 +688,9 @@ def link_restore(c, kind: str, tid: int, token: int, keep_new: bool = False) -> 
         if "sframes" in snap:  # a strip edit may have re-flowed (grown) a frame
             c.execute("DELETE FROM series_frames WHERE series_id=?", (tid,))
             _put(c, "series_frames", snap["sframes"])
+        if "sshapes" in snap:  # notes moved with a frame
+            c.execute("DELETE FROM series_shapes WHERE series_id=?", (tid,))
+            _put(c, "series_shapes", snap["sshapes"])
         c.execute("UPDATE series SET linked=? WHERE id=?", (snap["linked"], tid))
     else:
         now = series_under(c, tid)
@@ -2042,6 +2046,63 @@ def series_frame_patch(sid: int, fid: int, body: Dict[str, Any] = Body(...)):
         c.execute("UPDATE series_frames SET label=? WHERE id=?", (label[:120], fid))
         c.commit()
     return series_strip(sid)
+
+
+class _NestBoard(Board):
+    """A single series' board whose frames hold frames by lying inside them: moving one into another works as a
+    folder board's group frames do (the frame with everything in it, the holder growing round it)."""
+
+    def ancestors(self, f: dict) -> list:
+        return sorted([g for g in self.frames if g is not f and contains(g, f)], key=lambda g: g["w"] * g["h"])
+
+    def within(self, g: dict) -> list:
+        return [f for f in self.frames if f is not g and contains(g, f)]
+
+
+@router.post("/api/series/{sid}/strip/frames")
+def series_strip_frames(sid: int, body: Dict[str, Any] = Body(...)):
+    """The strip of a linked single series changes its board's frames (one step of the strip's Undo, answered as "undo"):
+    op "new": a frame named `label`, inside frame `into` (null: below everything), with photos `ids` (members move
+    out of their frames; others join the series); op "nest": frame `frame` with what is in it goes into frame `into`
+    (null: out, below everything), which grows to hold it."""
+    s = api._series(sid)
+    if s["folder_id"] or not is_linked(s):
+        raise HTTPException(409, "only the frames of a linked series' own board")
+    op = body.get("op")
+    into = int(body["into"]) if body.get("into") else None
+    ids = [int(i) for i in body.get("ids") or []]
+    with db.write_lock:
+        tok = link_snapshot(db.conn(), "s", sid)
+    have = set(order_of(db.conn(), sid))
+    extra = [i for i in ids if i not in have]
+    if op == "new" and extra:  # photos from outside the series (tray, photo panel): they join it first
+        api.series_add(sid, {"ids": extra})
+    with db.write_lock:
+        c = db.conn()
+        b = _NestBoard(c, "s", sid)
+        byid = {f["id"]: f for f in b.frames}
+        g = byid.get(into) if into is not None else None
+        if into is not None and g is None:
+            raise HTTPException(400, "that frame no longer exists")
+        if op == "new":
+            label = clean_name(body.get("label")) or "New frame"
+            f = b.new_frame(label[:120], max(1, len(ids)))
+            if ids:
+                b.lay(f, ids)
+            if g is not None:
+                b.put_into(f, g)
+        elif op == "nest":
+            f = byid.get(int(body.get("frame") or 0))
+            if f is None:
+                raise HTTPException(400, "that frame no longer exists")
+            if g is f or (g is not None and contains(f, g)):
+                raise HTTPException(400, "a frame can not go into itself or into a frame inside it")
+            b.put_into(f, g)
+        else:
+            raise HTTPException(400, "op: new or nest")
+        sync_series(c, sid)
+        c.commit()
+    return {**series_strip(sid), "undo": tok}
 
 
 @router.post("/api/series/{sid}/strip/lanes")

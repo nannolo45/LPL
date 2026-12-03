@@ -19,6 +19,13 @@ export const seriesRev = () => rev
 /** The server's undo token of the last "Take the order from the board": the board, when it loads again, makes it one undo step. */
 let pendingUndo: { key: string; token: number } | null = null
 export const setPendingUndo = (t: { kind: string; id: number }, token: number) => { pendingUndo = { key: t.kind + t.id, token } }
+/** "Open as board" on a frame's lane: the board shows that frame when it is there (SeriesView switches to the board). */
+let pendingFrame: { key: string; frame: number } | null = null
+export const showFrameOnBoard = (t: { kind: string; id: number }, frame: number) => {
+  pendingFrame = { key: t.kind + t.id, frame }
+  window.dispatchEvent(new CustomEvent('lpl-series-board', { detail: t.kind + t.id }))
+}
+export const takePendingFrame = (t: { kind: string; id: number }) => { const p = pendingFrame && pendingFrame.key === t.kind + t.id ? pendingFrame.frame : undefined; if (p != null) pendingFrame = null; return p }
 export const takePendingUndo = (t: { kind: string; id: number }) => { const p = pendingUndo && pendingUndo.key === t.kind + t.id ? pendingUndo.token : undefined; pendingUndo = null; return p }
 export const useSeriesRev = () => useSyncExternalStore(cb => { subs.add(cb); return () => { subs.delete(cb) } }, () => rev)
 

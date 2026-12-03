@@ -913,3 +913,32 @@ def test_strip_nest(lib):
     r = ok(c.post("/api/series-folders/%d/strip/nest" % fid, json={"drag": "s%d" % s["Animali"], "onto": s["Piante"]}))
     sers = {x["id"]: x["folder_id"] for x in ok(c.get("/api/series"))["series"]}
     assert sers[s["Animali"]] == r["folder"] == sers[s["Piante"]] and r["name"] == "Piante"
+
+
+def test_strip_frames_new_and_nest(lib):
+    """A linked series' strip: a new frame (with photos), a frame into another (which grows), out again; Undo."""
+    c, ids = lib
+    sid = ok(c.post("/api/series", json={"name": uniq("Frames"), "ids": ids[20:26]}))["id"]
+    bd = ok(c.get("/api/series/%d/board" % sid))
+    place = {ids[20]: (60, 90), ids[21]: (240, 90), ids[22]: (60, 600), ids[23]: (240, 600), ids[24]: (60, 1100), ids[25]: (240, 1100)}
+    fr = [{"label": "A", "x": 40, "y": 40, "w": 900, "h": 300, "maybe": 0}, {"label": "B", "x": 40, "y": 550, "w": 900, "h": 300, "maybe": 0},
+          {"label": "C", "x": 40, "y": 1050, "w": 900, "h": 300, "maybe": 0}]
+    bd = ok(c.put("/api/series/%d/board" % sid, json={"items": [{"id": i, "x": x, "y": y} for i, (x, y) in place.items()], "frames": fr}))
+    fid = {f["label"]: f["id"] for f in bd["frames"]}
+    lanes = lambda: {la["label"]: [p["id"] for p in la["photos"]] for la in ok(c.get("/api/series/%d/strip" % sid))["lanes"]}
+    r = ok(c.post("/api/series/%d/strip/frames" % sid, json={"op": "new", "label": "D", "ids": [ids[21]]}))
+    assert lanes()["D"] == [ids[21]] and ids[21] not in lanes()["A"]
+    ok(c.post("/api/snapshots/restore", json={"token": r["undo"]}))
+    assert "D" not in lanes() and lanes()["A"] == ids[20:22]
+    # B into A: A grows round it, B's photos go with it; the strip shows A holding B
+    r = ok(c.post("/api/series/%d/strip/frames" % sid, json={"op": "nest", "frame": fid["B"], "into": fid["A"]}))
+    fr2 = {f["label"]: f for f in ok(c.get("/api/series/%d/board" % sid))["frames"]}
+    a, b = fr2["A"], fr2["B"]
+    assert a["x"] <= b["x"] and a["y"] <= b["y"] and b["x"] + b["w"] <= a["x"] + a["w"] and b["y"] + b["h"] <= a["y"] + a["h"]
+    assert lanes()["B"] == ids[22:24]
+    st = ok(c.get("/api/series/%d/strip" % sid))
+    assert any(g["id"] == fid["A"] for g in st.get("fgroups", []))
+    # out again
+    ok(c.post("/api/series/%d/strip/frames" % sid, json={"op": "nest", "frame": fid["B"], "into": None}))
+    assert not ok(c.get("/api/series/%d/strip" % sid)).get("fgroups")
+    assert lanes()["B"] == ids[22:24]

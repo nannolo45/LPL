@@ -123,13 +123,14 @@ export function MHeader({ title, sub, onBack, backLabel, right, large, titleNode
   )
 }
 
-export function MenuSheet({ items, onClose }: { items: ([string, () => void] | null)[]; onClose: () => void }) {
+export function MenuSheet({ items, onClose, footer }: { items: ([string, () => void] | null)[]; onClose: () => void; footer?: React.ReactNode }) {
   useBackLayer(true, onClose)
   return (
     <>
       <div className="backdrop clear" onClick={onClose} />
       <div className="mmenu" role="menu">
         {items.filter(Boolean).map(it => <button key={it![0]} role="menuitem" onClick={() => { onClose(); it![1]() }}>{it![0]}</button>)}
+        {footer}
       </div>
     </>
   )
