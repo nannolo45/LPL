@@ -836,7 +836,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     if (!nm || !v) return
     if (!isFolder) {  // a linked series: a new frame on its board (inside a frame when named in its heading)
       try {
-        const r = await api.stripFrames(target.id, { op: 'new', label: v, into: nm.folder < 0 ? -nm.folder : null, ids: nm.ids })
+        const r = await api.stripFrames(target.id, { op: 'new', label: v, into: nm.folder < 0 ? -nm.folder : null, ids: nm.ids, first: !nm.ids.length })
         setData(r); undoS.current.push(r.undo); redoS.current = []; setHist(h => h + 1)
         if (nm.ext) { tray.remove(nm.ids); onAdded?.(nm.ids) }
         if (phone) s.setSel([])
@@ -862,6 +862,8 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     setNaming({ folder: target.id, ids: [], ext: false })
     window.setTimeout(() => root.current?.querySelector('.strip-new-name:not(.in)')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60)
   }, [newReq])
+  // a linked series: a new frame ("+ Add › New frame") is named at the top of the strip (it goes first on the board too)
+  const topNew = !isFolder && naming?.folder === target.id && !naming.ids.length ? newStrip(target.id, true) : null
   // a strip or a folder as its own board
   const openAsBoard = (t: Target) => { try { localStorage.setItem('lpl.seriesmode.' + keyOf(t), 'board') } catch { /* ignore */ } ops.open(t) }
   // a frame of a linked series goes; its photos stay in the series (and on the board), inner frames stay
@@ -934,15 +936,13 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
         ]
         if (!isFolder && data?.ftree?.length) {
           // a series' board with frames inside frames: the same nesting, a frame holding frames as a heading that folds
-          const out: React.ReactNode[] = []
+          const out: React.ReactNode[] = [topNew]
           let hide = -1
-          // an open frame of frames ends with its own "+ New frame" (named in place, made inside it on the board)
           const open: { id: number; depth: number; label: string }[] = []
           const close = (depth: number) => {
             while (open.length && open[open.length - 1].depth >= depth) {
               const o = open.pop()!
-              out.push(newStrip(-o.id) || <button key={'newh' + o.id} type="button" className="strip-new in" style={{ marginLeft: (o.depth + 1) * (phone ? 10 : 22) }}
-                onClick={() => setNaming({ folder: -o.id, ids: [], ext: false })}>+ New frame in {o.label}</button>)
+              void o  // (a new frame is named first in its holder, under the heading: see below)
             }
           }
           for (const e of data.ftree) {
@@ -975,12 +975,13 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
                   { label: 'Rename', onClick: () => setEditKey('h' + g.id) },
                   { label: 'Delete frame', danger: true, onClick: () => { deleteFrame(g.id, g.label, g.frames) } },
                 ]} />}
-              </div>)
+              </div>, newStrip(-g.id))
           }
           close(-1)
           return out
         }
-        if (!isFolder || !data?.tree || !groups.length) return lanes.map(l => row(l))
+        if (!isFolder) return [topNew, ...lanes.map(l => row(l))]
+        if (!data?.tree || !groups.length) return lanes.map(l => row(l))
         // a folder with subfolders: each subfolder's lanes together under a heading that folds, indented per depth
         const out: React.ReactNode[] = []
         let hide = -1  // rows deeper than this are inside a folded group
@@ -1023,7 +1024,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
         close(-1)
         return out
       })()}
-      {data && (isFolder || linked) && !focusKey && (newStrip(target.id, true) || (
+      {data && (isFolder || (linked && (liftedPhotos || naming?.ids.length))) && !focusKey && (newStrip(target.id, true) || (
         <button type="button" className={'strip-new main' + (liftedPhotos ? ' drop' : '')} onClick={() => setNaming({ folder: target.id, ids: [], ext: false })}>
           {isFolder ? (liftedPhotos ? 'Drop here for a new strip' : `+ New strip in ${name}`) : liftedPhotos ? 'Drop here for a new frame' : '+ New frame'}</button>))}
       {data && !isFolder && !all.length && <div className="muted" style={{ padding: '6px 2px' }}>No photos in this series yet. “+ Add photos” brings them in.</div>}
