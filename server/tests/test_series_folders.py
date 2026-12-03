@@ -889,3 +889,27 @@ def test_strip_undo_keeps_newer_series(lib):
     la = lanes(c, fid)
     assert la["a"] == ids[0:3] and la["b"] == [ids[5]]
     assert any(t["id"] == nb for t in ok(c.get("/api/series"))["series"])
+
+
+def test_strip_nest(lib):
+    """A strip dropped on another: an empty one becomes a folder holding it; one with photos goes into a new folder
+    with it; Undo puts everything back (the empty series too)."""
+    c, ids = lib
+    root = uniq("Nest")
+    fid, s = new_folder(c, root, {"Animali": ids[10:12], "Piante": ids[12:14]})
+    empty = ok(c.post("/api/series", json={"name": "Grecia", "folder_id": fid, "ids": []}))["id"]
+    r = ok(c.post("/api/series-folders/%d/strip/nest" % fid, json={"drag": "s%d" % s["Animali"], "onto": empty}))
+    st = ok(c.get("/api/series-folders/%d/strip" % fid))
+    g = [x for x in st["groups"] if x["id"] == r["folder"]][0]
+    assert g["name"] == "Grecia" and not any(x["id"] == empty for x in ok(c.get("/api/series"))["series"])
+    assert [x["folder_id"] for x in ok(c.get("/api/series"))["series"] if x["id"] == s["Animali"]] == [r["folder"]]
+    assert any("Grecia" in t for t in tags_of(c, ids[10]))
+    ok(c.post("/api/snapshots/restore", json={"token": r["undo"]}))
+    sers = {x["id"]: x["folder_id"] for x in ok(c.get("/api/series"))["series"]}
+    assert sers[empty] == fid and sers[s["Animali"]] == fid
+    assert not any(x["id"] == r["folder"] for x in ok(c.get("/api/series"))["folders"])
+    assert not any("Grecia" in t for t in tags_of(c, ids[10]))
+    # onto a strip with photos: a new folder named after it, with both
+    r = ok(c.post("/api/series-folders/%d/strip/nest" % fid, json={"drag": "s%d" % s["Animali"], "onto": s["Piante"]}))
+    sers = {x["id"]: x["folder_id"] for x in ok(c.get("/api/series"))["series"]}
+    assert sers[s["Animali"]] == r["folder"] == sers[s["Piante"]] and r["name"] == "Piante"

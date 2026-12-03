@@ -658,6 +658,7 @@ def link_snapshot(c, kind: str, tid: int) -> int:
         q = ",".join("?" * len(sids))
         snap = {"kind": "f", "id": tid, "linked": folder_row(tid)["linked"], "sids": sids,
                 "places": [(x["id"], x["folder_id"], x["pos"], x["name"]) for x in series_under(c, tid)],
+                "srows": [dict(x) for x in series_under(c, tid)],
                 "folders": [dict(folder_row(i)) for i in folder_ids(c, tid)],
                 "items": _rows(c, "SELECT * FROM series_items WHERE series_id IN (%s)" % q, tuple(sids)),
                 "sframes": _rows(c, "SELECT * FROM series_frames WHERE series_id IN (%s)" % q, tuple(sids)),
@@ -723,10 +724,18 @@ def link_restore(c, kind: str, tid: int, token: int, keep_new: bool = False) -> 
                 c.execute("DELETE FROM series_folders WHERE id=?", (i,))
         for f in snap["folders"]:
             c.execute("UPDATE series_folders SET parent_id=?, pos=?, name=?, color=? WHERE id=?", (f["parent_id"], f["pos"], f["name"], f["color"], f["id"]))
+        have = {r["id"] for r in c.execute("SELECT id FROM series")}
+        _put(c, "series", [r for r in snap.get("srows", []) if r["id"] not in have])  # a series deleted since (nesting into an empty one)
         for sid, folder_id, pos, name in snap["places"]:
             c.execute("UPDATE series SET folder_id=?, pos=? WHERE id=?", (folder_id, pos, sid))
         moves = [(pid, tags.get(cur_mem.get(pid)), tags.get(was.get(pid))) for pid in set(cur_mem) | set(was) if cur_mem.get(pid) != was.get(pid)]
         orphans = [] if keep_new else [tags[x["id"]] for x in now if x["id"] not in snap["sids"]]
+    for i in snap.get("drop_folders", []):  # folders a strip nesting made: gone again once empty
+        if not c.execute("SELECT 1 FROM series WHERE folder_id=? UNION SELECT 1 FROM series_folders WHERE parent_id=?", (i, i)).fetchone():
+            for t in ("folder_frames", "folder_items", "folder_shapes"):
+                c.execute("DELETE FROM %s WHERE folder_id=?" % t, (i,))
+            c.execute("DELETE FROM folder_frames WHERE sub_id=?", (i,))
+            c.execute("DELETE FROM series_folders WHERE id=?", (i,))
     del _snaps[token]
     return moves, orphans
 
@@ -2372,6 +2381,51 @@ def folder_snapshot(fid: int):
     folder_row(fid)
     with db.write_lock:
         return {"undo": _snap_of(db.conn(), "f", fid)}
+
+
+@router.post("/api/series-folders/{fid}/strip/nest")
+def folder_strip_nest(fid: int, body: Dict[str, Any] = Body(...)):
+    """A strip dropped on another strip, like apps into a folder on a phone's home screen. drag: "s<id>" (a series)
+    or "f<id>" (a folder); onto: the series it was dropped on. An empty one turns into a folder of the same name and
+    colour holding the dragged one; one with photos goes into a new folder named after it, with the dragged one.
+    Answers {"undo": token} (one step of the strip's Undo: the folder made goes again, the empty series comes back)."""
+    onto = int(body.get("onto") or 0)
+    drag = str(body.get("drag") or "")
+    t = api._series(onto)
+    if drag[:1] not in ("s", "f") or not drag[1:].isdigit() or drag == "s%d" % onto:
+        raise HTTPException(400, "drag a series or a folder onto another series")
+    kind, did = drag[0], int(drag[1:])
+    parent = t["folder_id"]
+    with db.write_lock:
+        c = db.conn()
+        if kind == "f":
+            folder_row(did)
+            if parent is not None and parent in folder_ids(c, did):
+                raise HTTPException(400, "a folder can not go into one of its own series")
+        else:
+            api._series(did)
+        tok = link_snapshot(c, "f", root_of(c, fid))
+        empty = not c.execute("SELECT 1 FROM series_items WHERE series_id=?", (onto,)).fetchone()
+        taken = {r["name"] for r in c.execute("SELECT name FROM series_folders")}
+    tmp = "%s ~%d" % (t["name"], tok)
+    nf = folder_create({"name": tmp, "parent_id": parent, "color": t["color"] or ""})["id"]
+    _snaps[tok]["drop_folders"] = [nf]
+    folder_move(nf, {"parent_id": parent, "before": onto})  # in the place of the series dropped on
+    if empty:
+        api.series_delete(onto)
+    else:
+        series_move(onto, {"folder_id": nf})
+    if kind == "s":
+        series_move(did, {"folder_id": nf})
+    else:
+        folder_move(did, {"parent_id": nf})
+    name = t["name"]
+    for k in range(2, 50):  # folder names are unique: "Grecia" may be taken by the folder the strip shows
+        if name not in taken:
+            break
+        name = "%s %d" % (t["name"], k)
+    folder_rename(nf, {"name": name, "color": t["color"] or ""})
+    return {"undo": tok, "folder": nf, "name": name}
 
 
 @router.post("/api/snapshots/restore")

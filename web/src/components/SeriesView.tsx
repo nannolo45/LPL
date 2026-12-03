@@ -114,6 +114,7 @@ export function SeriesView() {
   const [mode, setModeRaw] = useState<Mode>(() => readMode(key))
   const [boardSeen, setBoardSeen] = useState(mode === 'board')  // the board is made when first shown and then kept (its undo history lives in it)
   const [adding, setAdding] = useState(false)
+  const [newStripReq, setNewStripReq] = useState(0)  // "+ Add › New strip": the strip names a new one in place
   const [dlg, setDlg] = useState<LinkState | null>(null)
   const [info, setInfo] = useState<{ hidden: number; maybe: number }>({ hidden: 0, maybe: 0 })
   const [busy, setBusy] = useState(false)
@@ -301,7 +302,14 @@ export function SeriesView() {
       {showHidden ? 'showing' : 'show'} {info.hidden} hidden
     </button>
   )
-  const add = <button className="btn primary" onClick={() => setAdding(true)} aria-label="Add photos" title="Add photos from folders, or by rating, label, tag and date">{phone ? '+ Add' : '+ Add photos'}</button>
+  const add = phone && folder
+    // the phone, a folder: "+ Add" offers photos, a new strip (named in place in the Strip) and a new folder
+    ? <MenuButton label="Add: photos, a new strip, a new folder" className="btn primary" items={[
+        { label: 'Photos…', onClick: () => setAdding(true) },
+        { label: 'New strip', onClick: () => { if (mode === 'strip') setNewStripReq(n => n + 1); else ops.newSeries(folder) } },
+        { label: 'New folder', onClick: () => { ops.newFolder(folder) } },
+      ]}>+ Add</MenuButton>
+    : <button className="btn primary" onClick={() => setAdding(true)} aria-label="Add photos" title="Add photos from folders, or by rating, label, tag and date">{phone ? '+ Add' : '+ Add photos'}</button>
   const more = <MenuButton label="More: show in library, rename, delete" items={menu} className="sv-more" />
   // the find box: on desktop it is the top bar's search box while the Series view is open (App.tsx); on the phone a row here
   const findBox = phone && findOpen && <FindBox variant="phone" onClose={() => { setFindOpen(false); setFind(f => ({ ...f, q: '' })) }} />
@@ -339,7 +347,7 @@ export function SeriesView() {
         )}
         <div className="sv-body">
           {boardSeen && <div className={'sv-pane' + (mode === 'board' ? '' : ' off')}><BoardView key={key} target={target} active={mode === 'board'} onInfo={i => { if (mode === 'board') setInfo(i) }} find={find} onFind={setFindCount} /></div>}
-          {mode === 'strip' && <div className="sv-pane"><StripView key={key} target={target} name={name} folder={folder} ops={ops} ext={ext} find={find} onFind={setFindCount}
+          {mode === 'strip' && <div className="sv-pane"><StripView key={key} target={target} name={name} folder={folder} ops={ops} ext={ext} newReq={newStripReq} find={find} onFind={setFindCount}
             onInfo={i => { setInfo({ hidden: i.hidden, maybe: 0 }); if (i.members) setMembers(i.members) }}
             onAdded={() => setSrcRev(r => r + 1)}
             onNewSeries={async ids => {
