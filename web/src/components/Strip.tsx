@@ -109,7 +109,7 @@ type DragState = {
   from: string                // lane the grabbed photo (or the lane header) came from
   label: string; num: number | null
   x: number; y: number
-  drop: { lane: string; slot: number; into?: number | null; onto?: number | null } | null
+  drop: { lane: string; slot: number; into?: number | null; onto?: number | null; before?: number | null } | null
   touch: boolean
   /** photos from outside the strip (the photo panel): added where they are dropped, or to a new series */
   ext?: boolean
@@ -206,8 +206,8 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
       requestAnimationFrame(() => go(10))
     },
   })
-  const state = useRef({ lanes, shownOf, all, byId, laneOf, sel: s.sel, selHere, linked: !!data?.linked })
-  state.current = { lanes, shownOf, all, byId, laneOf, sel: s.sel, selHere, linked: !!data?.linked }
+  const state = useRef({ lanes, shownOf, all, byId, laneOf, sel: s.sel, selHere, linked: !!data?.linked, nested: false })
+  state.current = { lanes, shownOf, all, byId, laneOf, sel: s.sel, selHere, linked: !!data?.linked, nested: !isFolder && !!data?.linked && !!data?.ftree?.length }
 
   useEffect(() => {
     if (!data) return
@@ -376,6 +376,25 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
       els.forEach(el => { const hot = (into != null && el.dataset.skey === 'f' + into) || (onto != null && el.dataset.skey === 's' + onto); if (hot !== !!el.dataset.hot) { if (hot) el.dataset.hot = '1'; else delete el.dataset.hot } })
       if (m && onto != null) m.style.display = 'none'
       else if (m) { if (m.className !== 'strip-mark h') m.className = 'strip-mark h'; m.style.transform = `translate(${rr.left + Math.max(12, left)}px, ${top}px)`; m.style.width = rr.width - 12 - Math.max(12, left) + 'px'; m.style.height = ''; m.style.display = 'block' }
+    } else if (d.kind === 'lane' && state.current.nested) {
+      // a series whose frames hold frames: the rows of the tree (frames and headings of frames); the line shows the
+      // level the frame goes to (indented: inside that heading's frame; full width: the top level)
+      const rows = Array.from(root.current?.querySelectorAll<HTMLElement>('section.lane[data-lane^="f"]:not(.maybe), .strip-group[data-fgroup]') || [])
+      const me = +d.from.slice(1)
+      const fid = (el: HTMLElement) => el.dataset.fgroup ? +el.dataset.fgroup : +el.dataset.lane!.slice(1)
+      let before: number | null = null, top = 0, left = 12, onto: number | null = null
+      for (const el of rows) {
+        const b = el.getBoundingClientRect(), id = fid(el)
+        const h = el.dataset.fgroup ? b : el.querySelector<HTMLElement>('.lane-h')?.getBoundingClientRect() || b
+        if (id !== me && d.y > h.top + h.height * .25 && d.y < h.bottom + 4) { onto = id; break }
+        if (d.y < b.top + b.height / 2) { before = id; top = b.top - 6; left = Math.max(12, b.left - rr.left); break }
+        top = b.bottom + 4
+      }
+      if (before == null && onto == null) left = 12
+      rows.forEach(el => { const hot = onto != null && fid(el) === onto; if (hot !== !!el.dataset.hot) { if (hot) el.dataset.hot = 'frame'; else delete el.dataset.hot } })
+      d.drop = { lane: '', slot: 0, onto, before }
+      if (m && onto != null) m.style.display = 'none'
+      else if (m) { if (m.className !== 'strip-mark h') m.className = 'strip-mark h'; m.style.transform = `translate(${rr.left + left}px, ${top}px)`; m.style.width = rr.width - 12 - left + 'px'; m.style.height = ''; m.style.display = 'block' }
     } else if (d.kind === 'lane') {
       const secs = sections()
       let slot = secs.length, top = 0
@@ -471,12 +490,13 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     const g = ghost.current
     if (kind === 'lane') {
       const grp = isFolder && String(id)[0] === 'f' ? (data?.groups || []).find(x => 'f' + x.id === id) : undefined  // a group heading: the subfolder moves
+      const fgrp = !isFolder && String(id)[0] === 'h' ? (data?.fgroups || []).find(x => 'h' + x.id === id) : undefined  // a heading of frames: that frame moves
       const lane = st.lanes.find(l => l.key === id)
-      if ((!lane && !grp) || !g) return
-      const key = grp ? 'f' + grp.id : lane!.key, label = grp ? grp.name : lane!.label
+      if ((!lane && !grp && !fgrp) || !g) return
+      const key = grp ? 'f' + grp.id : fgrp ? 'h' + fgrp.id : lane!.key, label = grp ? grp.name : fgrp ? fgrp.label : lane!.label
       drag.current = { kind, ids: [], from: key, label, num: null, x, y, drop: null, touch }
       g.className = 'strip-ghost lane'; g.textContent = label
-      root.current?.querySelector(grp ? `.strip-group[data-skey="${key}"]` : `section.lane[data-lane="${key}"]`)?.setAttribute('data-moving', '1')
+      root.current?.querySelector(grp ? `.strip-group[data-skey="${key}"]` : fgrp ? `.strip-group[data-fgroup="${fgrp.id}"]` : `section.lane[data-lane="${key}"]`)?.setAttribute('data-moving', '1')
     } else {
       const pid = id as number
       const p = st.byId.get(pid)
@@ -547,6 +567,15 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
       api.stripFrames(target.id, { op: 'nest', frame: +d.from.slice(1), into }).then(r => {
         setData(r); undoS.current.push(r.undo); redoS.current = []; setHist(h => h + 1)
         s.toast('Inside the frame on the board', { label: 'Undo', run: () => stripStep('undo') })
+        told()
+      }).catch(e => { s.toast(e.message); load() })
+      return
+    }
+    if (d.kind === 'lane' && st.nested) {  // frames of frames: to its place in the tree (in or out of a frame), on the board too
+      const frame = +d.from.slice(1), before = d.drop.before ?? null
+      if (before === frame) return
+      api.stripFrames(target.id, { op: 'move', frame, before, into: null }).then(r => {
+        setData(r); undoS.current.push(r.undo); redoS.current = []; setHist(h => h + 1)
         told()
       }).catch(e => { s.toast(e.message); load() })
       return
@@ -835,11 +864,24 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
   }, [newReq])
   // a strip or a folder as its own board
   const openAsBoard = (t: Target) => { try { localStorage.setItem('lpl.seriesmode.' + keyOf(t), 'board') } catch { /* ignore */ } ops.open(t) }
+  // a frame of a linked series goes; its photos stay in the series (and on the board), inner frames stay
+  const deleteFrame = async (fid: number, label: string, inner: number) => {
+    const yes = await ops.ask({ title: `Delete the frame “${label}”?`, ok: 'Delete frame', danger: true,
+      text: `Its photos stay in the series and on the board${inner ? `; the ${inner} frame${inner > 1 ? 's' : ''} inside it stay too` : ''}. Undo brings the frame back.` })
+    if (!yes) return
+    try {
+      const r = await api.stripFrames(target.id, { op: 'delete', frame: fid, into: null })
+      setData(r); undoS.current.push(r.undo); redoS.current = []; setHist(h => h + 1)
+      s.toast(`Frame “${label}” deleted`, { label: 'Undo', run: () => stripStep('undo') })
+      told()
+    } catch (e: any) { s.toast(e.message); load() }
+  }
   const laneMenu = (l: Lane): MenuItem[] | null => {
     if (!l.series) {
       const items: MenuItem[] = []
       if (l.frame && l.key[0] === 'f') items.push({ label: 'Open as board', onClick: () => showFrameOnBoard(target, +l.key.slice(1)) })
       if (canRename(l) && l.key !== 'all') items.push({ label: 'Rename frame', onClick: () => setEditKey(l.key) })
+      if (l.frame && l.key[0] === 'f' && linked) items.push({ label: 'Delete frame', danger: true, onClick: () => { deleteFrame(+l.key.slice(1), l.label, 0) } })
       return items.length ? items : null
     }
     const x = s.series.find(y => y.id === l.series!.id)
@@ -917,6 +959,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
             out.push(
               <div key={'h' + g.id} className={'strip-group' + (isFolded ? ' folded' : '')} role="group" aria-label={`Frame ${g.label}`} data-depth={e.depth} data-fgroup={g.id}
                 style={{ marginLeft: e.depth * (phone ? 10 : 22), ...(g.color ? { borderColor: hexA(g.color, .6), background: hexA(g.color, .1) } : {}) }}>
+                {linked && <button type="button" className="lane-grip" data-grip={'h' + g.id} aria-label={`${phone ? 'Hold and drag' : 'Drag'} to move the frame ${g.label} with the frames in it`}><Grip /></button>}
                 <button type="button" className="sg-fold" aria-expanded={!isFolded} aria-label={`${isFolded ? 'Unfold' : 'Fold'} ${g.label}`} onClick={() => fold(fk)}>
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ transform: isFolded ? 'none' : 'rotate(90deg)', transition: 'transform .12s' }}><path d="M9 6l6 6-6 6" /></svg>
                 </button>
@@ -926,6 +969,12 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
                     <button type="button" className="lane-ren" aria-label={`Rename the frame ${g.label}`} title={phone ? `Rename ${g.label}` : 'Rename (or double-click the name)'} onClick={() => setEditKey('h' + g.id)}><Pencil /></button></>}
                 <span className="lane-n">{phone ? `${g.frames} · ${g.count}` : `${g.frames} frame${g.frames === 1 ? '' : 's'} · ${g.count} photo${g.count === 1 ? '' : 's'}`}</span>
                 <div className="grow" />
+                {linked && <MenuButton label={`More for the frame ${g.label}: open as board, new frame, delete`} className="smore lane-more" items={[
+                  { label: 'Open as board', onClick: () => showFrameOnBoard(target, g.id) },
+                  { label: 'New frame here', onClick: () => { if (folded.includes(fk)) fold(fk); setNaming({ folder: -g.id, ids: [], ext: false }) } },
+                  { label: 'Rename', onClick: () => setEditKey('h' + g.id) },
+                  { label: 'Delete frame', danger: true, onClick: () => { deleteFrame(g.id, g.label, g.frames) } },
+                ]} />}
               </div>)
           }
           close(-1)

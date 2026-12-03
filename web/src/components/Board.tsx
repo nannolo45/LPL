@@ -104,7 +104,7 @@ type Drag =
   | { kind: 'resize'; fi: number; sx: number; sy: number; of: Frame; edge: string }  // edge: the sides that move, e.g. 'se', 'n', 'w'
   | { kind: 'note-resize'; key: string; sx: number; sy: number; ow: number; oh: number }
   | { kind: 'marquee'; x0: number; y0: number; basePhotos: number[]; baseShapes: string[]; last: string }
-  | { kind: 'pan'; sx: number; sy: number; sl: number; st: number }
+  | { kind: 'pan'; sx: number; sy: number; sl: number; st: number; tap?: boolean }  // tap: a finger on the empty board (no move: deselect)
   | { kind: 'arrow'; a: BoardEnd }
   | { kind: 'pinch'; d0: number; z0: number }
 
@@ -483,7 +483,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
 
   const onBgDown = (e: React.PointerEvent) => {
     if (e.target !== e.currentTarget && !(e.target as HTMLElement).dataset?.bg) return
-    if (panWanted(e, true)) { startPan(e); return }
+    if (panWanted(e, true)) { startPan(e); if (drag.current?.kind === 'pan' && e.pointerType === 'touch') drag.current.tap = true; return }
     if (e.button !== 0) return
     e.preventDefault()
     if (editing) { stopEditing(editing); return }
@@ -601,6 +601,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
     drag.current = null
     const started = dragCp.current
     dragCp.current = false
+    if (d.kind === 'pan' && d.tap && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 8) { s.setSel([]); setSelShapes([]); setSelFrames([]); setEditFrame(null); return }  // a tap on the empty board: nothing picked
     if (d.kind === 'pan' || d.kind === 'pinch') return
     if (d.kind === 'marquee') { setMarquee(null); return }
     if (d.kind === 'frameDraw') {
@@ -630,7 +631,18 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
       inner.current?.style.removeProperty('--mdx'); inner.current?.style.removeProperty('--mdy')
       setMoving(null)
       applyMove(d, dx, dy)
-      if (d.kind === 'frame') setFrames(prev => prev.map((f, i) => (i === d.fi ? { ...f, x: d.of.x + dx, y: d.of.y + dy } : d.inner.has(i) ? { ...f, x: d.inner.get(i)!.x + dx, y: d.inner.get(i)!.y + dy } : f)))
+      if (d.kind === 'frame') setFrames(prev => {
+        const moved = prev.map((f, i) => (i === d.fi ? { ...f, x: d.of.x + dx, y: d.of.y + dy } : d.inner.has(i) ? { ...f, x: d.inner.get(i)!.x + dx, y: d.inner.get(i)!.y + dy } : f))
+        // dropped with its middle inside another frame: that frame grows round it (it holds it now, in the strip too);
+        // dragged out of a frame's rectangle it simply is outside it
+        const F = moved[d.fi]
+        const holder = moved.map((g, i) => ({ g, i })).filter(({ g, i }) => i !== d.fi && !d.inner.has(i) && centerIn(F, g) && g.w * g.h > F.w * F.h)
+          .sort((a, b) => a.g.w * a.g.h - b.g.w * b.g.h)[0]
+        if (!holder) return moved
+        const pad = 20, g = holder.g
+        const x0 = Math.min(g.x, F.x - pad), y0 = Math.min(g.y, F.y - 44), x1 = Math.max(g.x + g.w, F.x + F.w + pad), y1 = Math.max(g.y + g.h, F.y + F.h + pad)
+        return moved.map((f, i) => (i === holder.i ? { ...f, x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : f))
+      })
     } else if (d.kind === 'frame') {  // a click on the frame's name: pick the frame (Shift/Ctrl adds)
       setSelFrames(sf => (d.shift ? (sf.includes(d.fi) ? sf.filter(x => x !== d.fi) : [...sf, d.fi]) : [d.fi]))
       if (!d.shift) { s.setSel([]); setSelShapes([]) }
@@ -1108,6 +1120,11 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
               {selFrames.length > 0 && !selPhotosHere.length && !nSh && (
                 <div className="bselbar">
                   <span className="small soft">{selFrames.length > 1 ? `${selFrames.length} frames` : `Frame “${frames[selFrames[0]]?.label}”`}</span>
+                  {/* the actions first (the bar scrolls sideways on the phone), the look after */}
+                  <button className="btn" onClick={() => deleteFrames(selFrames)} title={keysOf('boardDelete').join(', ')}>Delete {isFolder && linked ? 'series' : 'frame' + (selFrames.length > 1 ? 's' : '')}</button>
+                  {selFrames.length === 1 && <button className="btn" onClick={() => setEditFrame(selFrames[0])}>Rename</button>}
+                  <button className="btn" onClick={() => fitFrames(selFrames)} title="Resize the frame round its photos, notes and frames">Fit to photos</button>
+                  <button className="btn" onClick={() => { const r = frames[selFrames[0]]; if (r) showRect(r) }}>Go to</button>
                   {FRAME_COLORS.map(([c, n]) => (
                     <button key={n} className={'swatch' + (c ? '' : ' none') + ((frames[selFrames[0]]?.color || '') === c ? ' on' : '')} style={{ background: c || 'transparent' }} title={n} aria-label={`Frame colour: ${n}`} onClick={() => styleFrames({ color: c })} />
                   ))}
@@ -1116,10 +1133,6 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                       <button key={l} className={(frames[selFrames[0]]?.border || '') === b ? 'on' : ''} onClick={() => styleFrames({ border: b })}>{l}</button>
                     ))}
                   </div>
-                  {selFrames.length === 1 && <button className="btn" onClick={() => setEditFrame(selFrames[0])}>Rename</button>}
-                  <button className="btn" onClick={() => fitFrames(selFrames)} title="Resize the frame round its photos, notes and frames">Fit to photos</button>
-                  <button className="btn" onClick={() => { const r = frames[selFrames[0]]; if (r) showRect(r) }}>Go to</button>
-                  <button className="btn" onClick={() => deleteFrames(selFrames)} title={keysOf('boardDelete').join(', ')}>Delete {isFolder && linked ? 'series' : 'frame' + (selFrames.length > 1 ? 's' : '')}</button>
                 </div>
               )}
               {(selPhotosHere.length > 0 || nSh > 0) && (

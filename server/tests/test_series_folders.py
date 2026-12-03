@@ -942,3 +942,35 @@ def test_strip_frames_new_and_nest(lib):
     ok(c.post("/api/series/%d/strip/frames" % sid, json={"op": "nest", "frame": fid["B"], "into": None}))
     assert not ok(c.get("/api/series/%d/strip" % sid)).get("fgroups")
     assert lanes()["B"] == ids[22:24]
+
+
+def test_strip_frames_move_and_delete(lib):
+    """Frames of frames: one out of its holder in front of a top-level frame; a holder in front of another (its inner
+    frames go with it); deleting a holder keeps what was in it; no empty lane for a holder without photos of its own."""
+    c, ids = lib
+    sid = ok(c.post("/api/series", json={"name": uniq("Move"), "ids": ids[30:36]}))["id"]
+    items = [{"id": ids[30], "x": 80, "y": 140}, {"id": ids[31], "x": 80, "y": 560}, {"id": ids[32], "x": 80, "y": 1400},
+             {"id": ids[33], "x": 80, "y": 1800}, {"id": ids[34], "x": 80, "y": 2300}, {"id": ids[35], "x": 260, "y": 2300}]
+    fr = [{"label": "G", "x": 20, "y": 20, "w": 1000, "h": 900, "maybe": 0}, {"label": "A", "x": 50, "y": 80, "w": 900, "h": 300, "maybe": 0},
+          {"label": "B", "x": 50, "y": 500, "w": 900, "h": 300, "maybe": 0}, {"label": "C", "x": 40, "y": 1340, "w": 900, "h": 300, "maybe": 0},
+          {"label": "D", "x": 40, "y": 1740, "w": 900, "h": 300, "maybe": 0}, {"label": "E", "x": 40, "y": 2240, "w": 900, "h": 300, "maybe": 0}]
+    bd = ok(c.put("/api/series/%d/board" % sid, json={"items": items, "frames": fr}))
+    fid = {f["label"]: f["id"] for f in bd["frames"]}
+    st = ok(c.get("/api/series/%d/strip" % sid))
+    assert ("f%d" % fid["G"]) not in [e.get("lane") for e in st["ftree"]]  # G has no photos of its own: no empty lane
+    tree = lambda: [(e.get("lane") or "h%d" % e["frame"], e["depth"]) for e in ok(c.get("/api/series/%d/strip" % sid)).get("ftree", [])]
+    # B out of G, in front of D (top level)
+    ok(c.post("/api/series/%d/strip/frames" % sid, json={"op": "move", "frame": fid["B"], "before": fid["D"], "into": None}))
+    t = tree()
+    assert ("f%d" % fid["B"], 0) in t and ("f%d" % fid["A"], 1) in t
+    assert [x for x, _ in t if x != "out"].index("f%d" % fid["B"]) == [x for x, _ in t if x != "out"].index("f%d" % fid["D"]) - 1
+    lanes = {la["label"]: [p["id"] for p in la["photos"]] for la in ok(c.get("/api/series/%d/strip" % sid))["lanes"]}
+    assert lanes["B"] == [ids[31]] and lanes["E"] == ids[34:36]
+    # the holder G (with A) in front of E
+    ok(c.post("/api/series/%d/strip/frames" % sid, json={"op": "move", "frame": fid["G"], "before": fid["E"], "into": None}))
+    t = tree()
+    assert ("f%d" % fid["A"], 1) in t and [x for x, _ in t].index("h%d" % fid["G"]) < [x for x, _ in t].index("f%d" % fid["E"])
+    # delete the holder: A stays, top level
+    ok(c.post("/api/series/%d/strip/frames" % sid, json={"op": "delete", "frame": fid["G"], "into": None}))
+    lanes = {la["label"]: [p["id"] for p in la["photos"]] for la in ok(c.get("/api/series/%d/strip" % sid))["lanes"]}
+    assert "G" not in lanes and lanes["A"] == [ids[30]]
