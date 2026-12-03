@@ -23,6 +23,7 @@ import { phoneSpot } from '../phonetabs'
 import { IC, MenuSheet, MHeader, PerRowControl, PhonePhotos, useFolderTiles, useTabLayout, ViewBar } from './PhoneLibrary'
 import { TabsOverview, TabsStrip } from './PhoneTabs'
 import { tabTitle } from './Tabs'
+import { VersionLine } from './Shortcuts'
 import { UndoBar } from './UndoBar'
 import { fmtCount, LayoutPage, makeDefault as makeLayoutDefault, PAGE_NAME } from '../phonelayout'
 import { copyPhoneTab, setPhoneLayout, usePhoneLayout } from '../phonestate'
@@ -248,7 +249,7 @@ export function MobileApp() {
             onClick={() => setTabsOpen(!tabsOpen)}><i /><span className="mtabs-l">Tabs<span className="mtabs-n" aria-hidden="true">{s.tabs.length}</span></span></button>
         )}
       </nav>
-      {menu && <MenuSheet items={menuItems} onClose={() => setMenu(false)} />}
+      {menu && <MenuSheet items={menuItems} onClose={() => setMenu(false)} footer={<VersionLine />} />}
       {settings && <SettingsDialog section={settings} onClose={() => setSettings(null)} />}
       {tabsOpen && <TabsOverview onClose={() => setTabsOpen(false)} />}
       {tree && <Sheet title="Series" onClose={() => setTree(false)}><SeriesTree phone current={targetOf(board)} onOpened={() => setTree(false)} /></Sheet>}

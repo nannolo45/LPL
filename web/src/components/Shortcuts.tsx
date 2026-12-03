@@ -8,12 +8,19 @@ import { useInstall } from '../install'
 import { useBackLayer } from '../back'
 import { DevicesSettings } from './DevicesSettings'
 import { AutotagSettingsPanel } from './Autotag'
+import { versionLine, WEB_BUILD } from '../version'
 
 const pretty = (k: string) => k.replace('ArrowRight', '→').replace('ArrowLeft', '←').replace('ArrowUp', '↑').replace('ArrowDown', '↓')
 
 export type SettingsSection = 'board' | 'keys' | 'devices' | 'autotag' | 'layout' | 'layout-folders'  // layout: phone only
 
 /** Settings: board options and keyboard shortcuts, saved in the library so every PC (and the phone) gets them. */
+/** Which build is running (page and server; both when they differ). */
+export function VersionLine() {
+  const s = useStore()
+  return <div className="tiny muted lpl-version">{versionLine(WEB_BUILD, s.status?.build)}</div>
+}
+
 export function SettingsDialog({ onClose, section = 'board' }: { onClose: () => void; section?: SettingsSection }) {
   const s = useStore()
   // the phone has no keyboard, and its board settings are in Layout & views › Board (follow-up, 30 Nov)
@@ -77,6 +84,7 @@ export function SettingsDialog({ onClose, section = 'board' }: { onClose: () => 
               : sec === 'board' ? <BoardSettings phone={s.isMobile} /> : sec === 'devices' ? <DevicesSettings /> : sec === 'autotag' ? <AutotagSettingsPanel /> : <ShortcutsPanel rec={rec} setRec={setRec} note={note} />}
           </div>
         </div>
+        <VersionLine />
       </div>
     </>
   )

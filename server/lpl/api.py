@@ -160,6 +160,8 @@ def status():
     agents = list_agents()
     return {"photos": n, "scan": scanner.status, "agents": agents, "server_time": time.time(),
             "photo_root": str(config.photo_root), "version": app.version, "mode": config.mode,
+            # the build (Docker image): git commit and date, "dev" when run from a checkout
+            "build": {"sha": (os.environ.get("LPL_GIT_SHA") or "dev")[:7], "date": os.environ.get("LPL_BUILD_DATE") or ""},
             "nas_url": config.nas_url if config.local else None}
 
 

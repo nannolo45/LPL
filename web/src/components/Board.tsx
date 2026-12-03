@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api, BoardArrow, BoardData, BoardEnd, BoardNote, BoardShape, Frame, GroupInfo, LaneInfo, Photo, Target, thumbUrl } from '../api'
 import { useStore } from '../store'
 import { keyOf, num2 } from '../seriesnav'
-import { bumpSeries, takePendingUndo, useSeriesRev } from '../seriesops'
+import { bumpSeries, takePendingFrame, takePendingUndo, useSeriesRev } from '../seriesops'
 import { useAsk } from './Ask'
 import { FolderIcon, LinkIcon } from './SeriesTree'
 import { actionFor, comboOf, keysOf, typingIn, useShortcutsVersion } from '../shortcuts'
@@ -791,6 +791,14 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
     const r = bounds([...shown.filter(it => selSet.has(it.id)).map(itemRect), ...notes.filter(n => shSet.has(n.key))])
     if (r) showRect(r); else s.toast('Select something first')
   }
+  // "Open as board" on a frame's lane in the strip: that frame, filling the screen
+  useEffect(() => {
+    if (!active || !frames.length) return
+    const p = takePendingFrame(target)
+    if (p == null) return
+    const k = frames.findIndex(f => f.id === p)
+    if (k >= 0) { showRect(frames[k]); setSelFrames([k]) }
+  }, [active, frames])
   const showFrame = (fi: number) => { const f = frames[fi]; if (f) { showRect(f); setFrameMenu(false) } }
   const frameStep = (d: number) => {
     if (!frames.length) return

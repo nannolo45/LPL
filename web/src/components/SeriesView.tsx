@@ -131,6 +131,12 @@ export function SeriesView() {
   const [findOpen, setFindOpen] = useState(false)   // phone: the find row is open
   useEffect(() => { const m = readMode(key); setModeRaw(m); setBoardSeen(m === 'board'); setAdding(false); setDlg(null); setInfo({ hidden: 0, maybe: 0 }); setFind(f => ({ q: '', n: f.n, dir: 1 })); setFindCount(null); setFindOpen(false) }, [key])
   useBackLayer(phone && findOpen, () => { setFindOpen(false); setFind(f => ({ ...f, q: '' })) })
+  // "Open as board" on a frame's lane: to the board, which then shows the frame
+  useEffect(() => {
+    const h = (e: Event) => { if (target && (e as CustomEvent).detail === target.kind + target.id) setMode('board') }
+    window.addEventListener('lpl-series-board', h)
+    return () => window.removeEventListener('lpl-series-board', h)
+  })
   const setMode = (m: Mode) => { setModeRaw(m); if (m === 'board') setBoardSeen(true); try { localStorage.setItem('lpl.seriesmode.' + key, m) } catch { /* ignore */ } }
 
   // full screen (desktop): see FullIcon above
@@ -302,7 +308,13 @@ export function SeriesView() {
       {showHidden ? 'showing' : 'show'} {info.hidden} hidden
     </button>
   )
-  const add = phone && folder
+  const add = phone && !folder && series && linked && !parent
+    // the phone, a linked series: "+ Add" offers photos and a new frame (named in place in the Strip)
+    ? <MenuButton label="Add: photos, a new frame" className="btn primary" items={[
+        { label: 'Photos…', onClick: () => setAdding(true) },
+        { label: 'New frame', onClick: () => { setMode('strip'); setNewStripReq(n => n + 1) } },
+      ]}>+ Add</MenuButton>
+    : phone && folder
     // the phone, a folder: "+ Add" offers photos, a new strip (named in place in the Strip) and a new folder
     ? <MenuButton label="Add: photos, a new strip, a new folder" className="btn primary" items={[
         { label: 'Photos…', onClick: () => setAdding(true) },
