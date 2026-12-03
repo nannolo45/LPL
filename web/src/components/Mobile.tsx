@@ -23,6 +23,7 @@ import { phoneSpot } from '../phonetabs'
 import { IC, MenuSheet, MHeader, PerRowControl, PhonePhotos, useFolderTiles, useTabLayout, ViewBar } from './PhoneLibrary'
 import { TabsOverview, TabsStrip } from './PhoneTabs'
 import { tabTitle } from './Tabs'
+import { useAsk } from './Ask'
 import { VersionLine } from './Shortcuts'
 import { UndoBar } from './UndoBar'
 import { fmtCount, LayoutPage, makeDefault as makeLayoutDefault, PAGE_NAME } from '../phonelayout'
@@ -100,6 +101,7 @@ export function MobileApp() {
   const [tree, setTree] = useState(false)  // the series tree, opened from the title of an open folder or series
   const [cameFrom, setCameFrom] = useState<'folders' | 'series' | null>(null)  // a folder or series opened from its overview
   const reopen = useRef<number | null>(null)
+  const [askNode, ask] = useAsk()
   const [devices, setDevices] = useState(false)  // the Devices page, over whatever was open; Back returns to that
   const closeDevices = () => { setDevices(false); if (s.view === 'work') s.setView('grid') }
   useEffect(() => { if (photo != null && s.sel.length === 1 && s.sel[0] !== photo) setPhoto(s.sel[0]) }, [s.sel])
@@ -162,11 +164,23 @@ export function MobileApp() {
   // the open tab's name (its own title if it has one), first on the line under the page title
   const curTab = s.tabs.find(t => t.id === s.activeTab)
   const tabName = curTab ? (curTab.title || tabTitle({ ...curTab, st: { ...curTab.st, ...s.liveTab() } }, s.series, s.seriesFolders)) : ''
+  // tapping the tab's name (or the title when it is the tab's own name) renames the tab
+  const renameTab = async () => {
+    if (!curTab) return
+    const v = await ask({ title: 'Name this tab', field: 'Tab name', initial: curTab.title || tabName, ok: 'Rename',
+      text: 'Shown at the top while this tab is open, and in the tabs overview. Empty: the automatic name again.' })
+    if (v != null) s.renameTab(curTab.id, v === tabName && !curTab.title ? '' : v)
+  }
   const withTab = (sub: React.ReactNode) => tabName
-    ? <><span className="mhead-tab ellipsis" title={`Tab: ${tabName}`}><span className="mhead-tab-k">Tab</span>{tabName}</span><span className="mhead-dot" aria-hidden="true">·</span>{sub}</>
+    ? <><span className="mhead-tab ellipsis" role="button" tabIndex={0} title={`Tab: ${tabName}. Tap to rename`} onClick={renameTab}><span className="mhead-tab-k">Tab</span>{tabName}</span><span className="mhead-dot" aria-hidden="true">·</span>{sub}</>
     : sub
+  // a tab with a name of its own: that name is the header's big line, the page and what it shows under it
+  const H = (page: string, sub: React.ReactNode) => curTab?.title
+    ? { title: curTab.title, onTitle: renameTab, sub: <><span className="mhead-page">{page}</span>{sub != null && <span className="mhead-dot" aria-hidden="true">·</span>}{sub}</> }
+    : { title: page, sub: withTab(sub) }
+  const libSub = <><span className="ellipsis">{fmtCount(s.total)} photos · {scope}</span>{!cameFrom && scope !== 'all folders' && <button className="subx" aria-label="Show all folders" onClick={clearScope}>×</button>}</>
   let header: React.ReactNode
-  if (devices) header = <MHeader title="Devices" sub={withTab(null)} onBack={closeDevices} large={lay.header === 'large'} right={<>{tabsBtn}{moreBtn}</>} />
+  if (devices)  header = <MHeader {...H('Devices', null)} onBack={closeDevices} large={lay.header === 'large'} right={<>{tabsBtn}{moreBtn}</>} />
   else if (photo != null) header = null  // the photo page has its own header
   else if (board != null) {
     const title = targetName(targetOf(board), s.series, s.seriesFolders) || 'Series'
@@ -176,12 +190,12 @@ export function MobileApp() {
         <span className="display">{title}</span>
         <span className="mtitle-chev"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></span>
       </button>} />
-  } else if (tab === 'lib') header = <MHeader title="Library" large={lay.header === 'large'} onBack={cameFrom ? () => goTab(cameFrom) : undefined} backLabel={cameFrom === 'folders' ? 'Back to Folders' : 'Back to Series'}
-    sub={withTab(<><span className="ellipsis">{fmtCount(s.total)} photos · {scope}</span>{!cameFrom && scope !== 'all folders' && <button className="subx" aria-label="Show all folders" onClick={clearScope}>×</button>}</>)}
+  } else if (tab === 'lib') header = <MHeader {...H('Library', libSub)} large={lay.header === 'large'} onBack={cameFrom ? () => goTab(cameFrom) : undefined} backLabel={cameFrom === 'folders' ? 'Back to Folders' : 'Back to Series'}
+   
     right={<><button className={'iconbtn' + (search ? ' on' : '')} aria-label="Search" aria-expanded={search} onClick={() => { if (search && !s.filters.q) setSearch(false); else setSearch(true) }}>{IC.search}</button>{devBtn}{tabsBtn}{moreBtn}</>} />
-  else if (tab === 'folders') header = <MHeader title="Folders" large={lay.header === 'large'} sub={withTab(<span className="ellipsis">folders on disk</span>)}
+  else if (tab === 'folders') header = <MHeader {...H('Folders', <span className="ellipsis">folders on disk</span>)} large={lay.header === 'large'}
     right={<><button className={'iconbtn' + (fSearch ? ' on' : '')} aria-label="Search folders" aria-expanded={fSearch} onClick={() => { if (fSearch) setFFind(''); setFSearch(!fSearch) }}>{IC.search}</button>{devBtn}{tabsBtn}{moreBtn}</>} />
-  else header = <MHeader title="Series" large={lay.header === 'large'} sub={withTab(<span className="ellipsis">{`${s.series.length} series${s.seriesFolders.length ? ` · ${s.seriesFolders.length} folders` : ''}`}</span>)}
+  else header = <MHeader {...H('Series', <span className="ellipsis">{`${s.series.length} series${s.seriesFolders.length ? ` · ${s.seriesFolders.length} folders` : ''}`}</span>)} large={lay.header === 'large'}
     right={<><button className="iconbtn" aria-label="New series" onClick={() => setNewSeries(true)}>{IC.plus}</button>{devBtn}{tabsBtn}{moreBtn}</>} />
   const barItems: [string, string, boolean, () => void][] = [
     ['lib', 'Library', !devices && board == null && tab === 'lib', () => goTab('lib')],
@@ -251,6 +265,7 @@ export function MobileApp() {
             onClick={() => setTabsOpen(!tabsOpen)}><i /><span className="mtabs-l">Tabs<span className="mtabs-n" aria-hidden="true">{s.tabs.length}</span></span></button>
         )}
       </nav>
+      {askNode}
       {menu && <MenuSheet items={menuItems} onClose={() => setMenu(false)} footer={<VersionLine />} />}
       {settings && <SettingsDialog section={settings} onClose={() => setSettings(null)} />}
       {tabsOpen && <TabsOverview onClose={() => setTabsOpen(false)} />}

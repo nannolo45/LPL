@@ -106,15 +106,18 @@ export function PerRowControl({ perRow, setPerRow, min = 1, max, what = 'Photos'
 }
 
 // ------------------------------------------------------------ header
-export function MHeader({ title, sub, onBack, backLabel, right, large, titleNode }: {
+export function MHeader({ title, sub, onBack, backLabel, right, large, titleNode, onTitle }: {
   title: string; sub?: React.ReactNode; onBack?: () => void; backLabel?: string; right?: React.ReactNode; large?: boolean; titleNode?: React.ReactNode
+  /** the title is the tab's own name: tapping it renames the tab */
+  onTitle?: () => void
 }) {
   return (
     <div className={'mhead' + (large ? ' large' : '')}>
       {onBack && <button className="iconbtn" onClick={onBack} aria-label={backLabel || 'Back'}>{IC.back}</button>}
       {titleNode ?? (
         <div className="mhead-t">
-          <span className="display">{title}</span>
+          <span className={'display' + (onTitle ? ' mhead-tabname' : '')} role={onTitle ? 'button' : undefined} tabIndex={onTitle ? 0 : undefined} onClick={onTitle} title={onTitle ? 'This tab’s name: tap to rename' : undefined}
+            style={onTitle && title.length > 14 ? { fontSize: title.length > 24 ? 16 : 18 } : undefined}>{title}</span>
           {sub != null && <span className="mhead-sub">{sub}</span>}
         </div>
       )}
@@ -160,7 +163,6 @@ export function ViewBar({ layout, page, onSort, onFilter, setLayout }: {
 function Marks({ p, show }: { p: Photo; show: Shows }) {
   return (
     <>
-      {!!p.hidden && <span className="m-hid">hidden</span>}
       {show.labels && p.labels.length > 0 && <span className="m-labels">{p.labels.map(l => <span key={l} style={{ background: LABELS[l].c }} />)}</span>}
       {show.stars && p.rating > 0 && <span className="stars">{stars(p.rating)}</span>}
       {show.edited && !!p.edited && <span className="m-dt">dt</span>}
@@ -179,7 +181,7 @@ function usePress(selecting: boolean, onOpen: (p: Photo) => void, onLong: (p: Ph
   return (p: Photo) => ({
     'data-pid': p.id,
     'aria-label': p.filename,
-    className: selSet.has(p.id) ? 'sel' : '',
+    className: (selSet.has(p.id) ? 'sel' : '') + (p.hidden ? ' hid' : ''),  // hid: shown greyed out ("Show hidden")
     onPointerDown: (e: React.PointerEvent) => {
       longed.current = false; at.current = [e.clientX, e.clientY]
       window.clearTimeout(timer.current)
@@ -277,10 +279,10 @@ export function PhonePhotos({ pg, selecting, onOpen, onLong, seriesName }: {
       return (
         <div className={'mlist' + (compact ? ' compact' : '')}>
           {items.map(p => (
-            <button key={p.id} {...press(p)} className={'mrow ' + press(p).className + (p.hidden ? ' hid' : '')} style={{ opacity: p.rating < 0 ? .45 : 1 }}>
+            <button key={p.id} {...press(p)} className={'mrow ' + press(p).className} style={{ opacity: p.rating < 0 ? .45 : 1 }}>
               <span className="mrow-th"><Thumb p={p} /></span>
               <span className="mrow-t">
-                <span className="mrow-n ellipsis">{!!p.hidden && <span className="m-hid inline">hidden</span>}{p.filename}{compact && p.taken ? <span className="muted"> · {fmtDay(p.taken)}</span> : null}</span>
+                <span className="mrow-n ellipsis">{p.filename}{compact && p.taken ? <span className="muted"> · {fmtDay(p.taken)}</span> : null}</span>
                 {!compact && <span className="mrow-l ellipsis">{[p.taken ? fmtDay(p.taken) : '', p.camera, p.lens, p.aperture ? 'f/' + p.aperture : ''].filter(Boolean).join(' · ')}</span>}
                 {!compact && <span className="mrow-l ellipsis">{p.folder.split('/').pop()}{(p as any).series != null && seriesName((p as any).series) ? ' · ' + seriesName((p as any).series) : ''}</span>}
               </span>

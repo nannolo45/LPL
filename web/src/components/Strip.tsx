@@ -93,7 +93,7 @@ const LaneRow = memo(function LaneRow({ lane, shown, selKey, folder, linked, can
           <button key={p.id} type="button" className={'sth' + (sel.has(p.id) ? ' sel' : '') + (found.has(p.id) ? ' found' : '') + (p.hidden ? ' hid' : '')} data-id={p.id} aria-label={`${num2(p.num) || (p.hidden ? 'hidden' : 'not in the order')} ${p.filename}`} aria-pressed={sel.has(p.id)}>
             <span className="box"><img src={thumbUrl(p)} alt="" draggable={false} loading="lazy" />
               <VersionBadge p={p} />
-              {p.hidden ? <span className="num maybe">hidden</span> : <span className={'num' + (p.num ? '' : ' maybe')}>{num2(p.num) || '?'}</span>}</span>
+              {!p.hidden && <span className={'num' + (p.num ? '' : ' maybe')}>{num2(p.num) || '?'}</span>}</span>
             <span className="cap">{p.filename}</span>
           </button>
         ))}
