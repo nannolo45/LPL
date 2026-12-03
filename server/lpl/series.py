@@ -1144,9 +1144,12 @@ def photo_series(pid: int) -> list:
     """The series a photo is in, with its folder and its number there (for the inspector)."""
     c = db.conn()
     out = []
-    for r in c.execute("SELECT s.id, s.name, s.folder_id, s.color, f.name folder FROM series_items si JOIN series s ON s.id=si.series_id "
+    hidden = bool((c.execute("SELECT hidden FROM photos WHERE id=?", (pid,)).fetchone() or {"hidden": 0})["hidden"])
+    for r in c.execute("SELECT s.id, s.name, s.folder_id, s.color, f.name folder, si.ord FROM series_items si JOIN series s ON s.id=si.series_id "
                        "LEFT JOIN series_folders f ON f.id=s.folder_id WHERE si.photo_id=?", (pid,)).fetchall():
         d = dict(r)
+        # no number: hidden (numbers count the photos shown), or no place in the order (a "maybe" pile)
+        d["in_order"], d["hidden"] = d.pop("ord") is not None, hidden
         nums = nums_of(c, r["id"])
         d["num"], d["count"] = nums.get(pid), len(nums)
         d["path"] = [p["name"] for p in folder_path(c, r["folder_id"])]
@@ -2095,6 +2098,34 @@ def _move_before(b: "_NestBoard", f: dict, T: dict) -> None:
             if moved:
                 b.save_shapes(shapes)
     b.move_block(f, tx, ty)
+
+
+@router.post("/api/series/{sid}/place")
+def series_place(sid: int, body: Dict[str, Any] = Body(...)):
+    """Photos of the series that have no place in its order (a "maybe" pile) get one, at the end: on a linked board
+    below everything (outside every frame, the strip's last lane); in a folder, at the end of the series' lane."""
+    s = api._series(sid)
+    ids = [int(i) for i in body.get("ids") or []]
+    with db.write_lock:
+        c = db.conn()
+        have = {r["photo_id"] for r in c.execute("SELECT photo_id FROM series_items WHERE series_id=?", (sid,))}
+        ids = [i for i in ids if i in have]
+        tok = link_snapshot(c, "s", sid) if not s["folder_id"] else None
+    if not ids:
+        return {"ok": True, "placed": 0}
+    if s["folder_id"]:
+        folder_strip_move(s["folder_id"], {"ids": ids, "series": sid, "before": None})
+        return {"ok": True, "placed": len(ids)}
+    with db.write_lock:
+        c = db.conn()
+        if is_linked(s):
+            for pid, (x, y) in zip(ids, own_slots(c, sid, len(ids))):
+                c.execute("UPDATE series_items SET x=?, y=? WHERE series_id=? AND photo_id=?", (x, y, sid, pid))
+            sync_series(c, sid)
+        else:
+            write_order(c, sid, [i for i in order_of(c, sid) if i not in ids] + ids)
+        c.commit()
+    return {"ok": True, "placed": len(ids), "undo": tok}
 
 
 @router.post("/api/series/{sid}/strip/frames")

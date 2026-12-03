@@ -1036,3 +1036,24 @@ def test_new_frame_first(lib):
     after = lanes()
     assert after.pop("N") == [] and after.pop("M") == [] and after == before
     assert _rects_ok(c, sid) == []
+
+
+def test_photo_series_unnumbered_and_place(lib):
+    """The photo page says why a photo has no number (hidden, or in a "maybe" pile) and "Place" puts it in the order."""
+    c, ids = lib
+    sid = ok(c.post("/api/series", json={"name": uniq("Place"), "ids": ids[50:54]}))["id"]
+    items = [{"id": ids[50 + k], "x": 60 + k * 180, "y": 90} for k in range(3)] + [{"id": ids[53], "x": 60, "y": 600}]
+    fr = [{"label": "A", "x": 40, "y": 40, "w": 900, "h": 300, "maybe": 0}, {"label": "?", "x": 40, "y": 550, "w": 900, "h": 300, "maybe": 1}]
+    ok(c.put("/api/series/%d/board" % sid, json={"items": items, "frames": fr}))
+    ser = lambda pid: [x for x in ok(c.get("/api/photos/%d" % pid))["series"] if x["id"] == sid][0]
+    x = ser(ids[53])
+    assert x["num"] is None and x["in_order"] is False and x["hidden"] is False
+    ok(c.post("/api/photos/hide", json={"ids": [ids[51]], "hidden": True}))
+    x = ser(ids[51])
+    assert x["num"] is None and x["in_order"] is True and x["hidden"] is True
+    ok(c.post("/api/photos/hide", json={"ids": [ids[51]], "hidden": False}))
+    ok(c.post("/api/series/%d/place" % sid, json={"ids": [ids[53]]}))
+    x = ser(ids[53])
+    assert x["in_order"] is True and x["num"] == 4
+    st = ok(c.get("/api/series/%d/strip" % sid))
+    assert [p["id"] for la in st["lanes"] if la["key"] == "out" for p in la["photos"]] == [ids[53]]
