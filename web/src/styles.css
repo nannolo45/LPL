@@ -991,10 +991,10 @@ td.devcheckcell, th.devcheckcell { width: 34px; padding-right: 0; }
 .mtabcard.on { border-color: var(--accent); }
 .mtabcard.new { border: 2px dashed var(--line2); background: transparent; }
 .mtabcard-b { border: 0; background: none; padding: 0; -webkit-touch-callout: none; user-select: none; }
-.mosaic { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; aspect-ratio: 1 / 1; border-radius: 8px; overflow: hidden; background: #1b1b1e; }
-.mosaic > span { background: #2a2a2e; overflow: hidden; }
-.mosaic img, .mosaic .ph { width: 100%; height: 100%; object-fit: cover; display: block; font-size: 0; }
-.mosaic.empty { display: flex; align-items: center; justify-content: center; color: var(--muted); background: transparent; }
+.mtabcard .mosaic { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; aspect-ratio: 1 / 1; border-radius: 8px; overflow: hidden; background: #1b1b1e; }
+.mtabcard .mosaic > span { background: #2a2a2e; overflow: hidden; }
+.mtabcard .mosaic img, .mtabcard .mosaic .ph { width: 100%; height: 100%; object-fit: cover; display: block; font-size: 0; }
+.mtabcard .mosaic.empty { display: flex; align-items: center; justify-content: center; color: var(--muted); background: transparent; }
 .mtabcard-n { font-size: 14px; font-weight: 600; padding: 0 2px; }
 .mtabcard-l { font-size: 11.5px; color: var(--muted); padding: 0 2px 2px; }
 .mtabcard-x { position: absolute; top: 0; right: 0; width: 44px; height: 44px; border: 0; background: transparent; display: flex; align-items: flex-start; justify-content: flex-end; padding: 10px; color: #fff; }
@@ -1042,3 +1042,40 @@ td.devcheckcell, th.devcheckcell { width: 34px; padding-right: 0; }
 .pp-chev { flex: 0 0 auto; color: var(--muted); transition: transform .15s; }
 .pp-fold.open .pp-chev { transform: rotate(180deg); }
 .pp-fold-b { gap: 12px; padding: 4px 12px 14px; }
+
+/* phone-fixes-2: the picked frame's handles, finger-sized and the same size on screen at any zoom (--bz = 1 / zoom) */
+.frame .fh { position: absolute; z-index: 3; width: calc(40px * var(--bz, 1)); height: calc(40px * var(--bz, 1)); margin: calc(-20px * var(--bz, 1)) 0 0 calc(-20px * var(--bz, 1)); touch-action: none; }
+.frame .fh::after { content: ""; position: absolute; left: 50%; top: 50%; width: calc(14px * var(--bz, 1)); height: calc(14px * var(--bz, 1)); transform: translate(-50%, -50%); border-radius: 50%; background: #19191c; border: calc(2px * var(--bz, 1)) solid var(--accent); box-sizing: border-box; }
+.frame .fh.nw { left: 0; top: 0; cursor: nwse-resize; } .frame .fh.n { left: 50%; top: 0; cursor: ns-resize; } .frame .fh.ne { left: 100%; top: 0; cursor: nesw-resize; }
+.frame .fh.e { left: 100%; top: 50%; cursor: ew-resize; } .frame .fh.se { left: 100%; top: 100%; cursor: nwse-resize; } .frame .fh.s { left: 50%; top: 100%; cursor: ns-resize; }
+.frame .fh.sw { left: 0; top: 100%; cursor: nesw-resize; } .frame .fh.w { left: 0; top: 50%; cursor: ew-resize; }
+.frame.fsel > .fx { display: none; }  /* the selection bar has Delete; the × would sit under a handle */
+.mboard .frame.fsel { cursor: grab; touch-action: none; }
+/* the phone's Undo / Redo pair by the board's zoom pill (and the same look in Strip and the library) */
+.bundo { position: absolute; left: 14px; bottom: 12px; display: flex; gap: 4px; padding: 3px; background: #26262b; border: 1px solid var(--line2); border-radius: 10px; z-index: 10; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
+.bundo button { display: inline-flex; align-items: center; gap: 6px; height: 38px; min-width: 42px; padding: 0 10px; border: 0; border-radius: 7px; background: #303036; color: var(--text); font-size: 13px; justify-content: center; }
+.bundo button:not(:disabled) { color: var(--accent); }
+.bundo button:disabled { opacity: .35; background: transparent; }
+.mboard .bselbar ~ .bundo { bottom: 66px; }
+/* the phone's strip: the selection is one slim row (× and count, then buttons scrolling sideways), like the board's */
+.strip.phone .strip-sel { bottom: 8px; margin: 8px 8px 0; align-self: stretch; display: flex; grid-template-columns: none; gap: 6px; padding: 4px 6px; height: 48px; box-sizing: border-box; white-space: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.strip.phone .strip-sel > * { flex-shrink: 0; }
+.strip.phone .strip-sel .btn { min-height: 36px; padding: 0 12px; white-space: nowrap; }
+.strip-sel-x { width: 36px; height: 36px; border: 0; border-radius: 8px; background: #303036; color: var(--text); font-size: 20px; line-height: 1; }
+.strip-undo { position: sticky; left: auto; bottom: 8px; align-self: flex-end; margin: 8px 8px 0 auto; }
+.toast.toast-act { display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 16px; }
+/* the phone's library: Undo / Redo of rating, labels, tags and hide, above the bottom bar while there is history */
+.bundo.mundo { position: fixed; left: 12px; bottom: calc(var(--mtabs-h, 56px) + 12px); z-index: 40; }
+/* a folder tile's covers fill its preview whatever their number: 2 x 2, 1 big + 2, two halves, or one (phone-fixes-2;
+   the tabs overview's 3 x 3 mosaic above is its own) */
+.ftile .mosaic { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); aspect-ratio: 3 / 2; }
+.ftile .mosaic > span { aspect-ratio: auto; min-height: 0; }
+.ftile .mosaic.c1 > span { grid-column: 1 / -1; grid-row: 1 / -1; }
+.ftile .mosaic.c2 > span { grid-row: 1 / -1; }
+.ftile .mosaic.c3 > span:first-child { grid-row: 1 / -1; }
+/* the open tab's name on the phone's header line (phone-fixes-2): compact, never a third line */
+.mhead-sub { white-space: nowrap; overflow: hidden; }
+.mhead-tab { flex: 0 0 auto; max-width: 50%; min-width: 0; color: var(--soft); }
+.mhead-tab-k { display: inline-block; margin-right: 4px; padding: 0 4px; border-radius: 4px; background: #2a2a2e; color: var(--muted); font-size: 10.5px; line-height: 15px; vertical-align: 1px; text-transform: uppercase; letter-spacing: .04em; }
+.mhead-dot { flex: 0 0 auto; }
+.mhead-sub > .ellipsis:last-child, .mhead-sub > .ellipsis:nth-last-child(2) { flex: 1 1 auto; }

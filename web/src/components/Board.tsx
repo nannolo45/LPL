@@ -15,6 +15,8 @@ import { VersionBadge } from './Versions'
 import { selectionIds } from '../devices'
 import { FindCount, FindReq, useFind } from '../find'
 import { MiroFind } from './MiroFind'
+import { UndoBar } from './UndoBar'
+import { fitFrame, MAX_ZOOM, MIN_ZOOM, resizeRect, stepZoom } from '../boardgeom'
 
 type Item = Photo & { x: number; y: number }
 type Tool = 'select' | 'note' | 'arrow' | 'frame'
@@ -66,12 +68,10 @@ function size(p: Photo) {
   const r = w / h
   return r >= 1 ? { w: 150, h: Math.round(150 / r) } : { w: Math.round(105 * r), h: 105 }
 }
+const FRAME_HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
 const itemRect = (it: Item): Rect => ({ x: it.x, y: it.y, ...size(it) })
-// how far the board zooms in; past about 3x (less on high-density screens) photos on screen get the large preview
-const MAX_ZOOM = 8
+// how far the board zooms in (MAX_ZOOM, src/boardgeom.ts); past about 3x (less on high-density screens) photos on screen get the large preview
 const HI_AT = 450   // device pixels across a photo above which the small preview (480 px) looks soft
-// zoom buttons and keys: 10% steps up to 200%, then 25% of the current zoom (10% steps would crawl at 800%)
-const stepZoom = (z: number, dir: 1 | -1) => dir > 0 ? (z < 2 - 1e-6 ? z + .1 : z * 1.25) : (z <= 2 + 1e-6 ? z - .1 : Math.max(2, z / 1.25))
 const meets = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 const centerIn = (r: Rect, f: Rect) => { const cx = r.x + r.w / 2, cy = r.y + r.h / 2; return cx >= f.x && cx <= f.x + f.w && cy >= f.y && cy <= f.y + f.h }
 const ptIn = (p: Pt, f: Rect) => p.x >= f.x && p.x <= f.x + f.w && p.y >= f.y && p.y <= f.y + f.h
@@ -101,7 +101,7 @@ type Drag =
   | ({ kind: 'move'; sx: number; sy: number; moved: boolean; click?: { photo?: number; shape?: string } } & MoveOrig)
   | ({ kind: 'frame'; fi: number; sx: number; sy: number; of: Frame; inner: Map<number, Frame>; shift: boolean } & MoveOrig)
   | { kind: 'frameDraw'; x0: number; y0: number }
-  | { kind: 'resize'; fi: number; sx: number; sy: number; of: Frame }
+  | { kind: 'resize'; fi: number; sx: number; sy: number; of: Frame; edge: string }  // edge: the sides that move, e.g. 'se', 'n', 'w'
   | { kind: 'note-resize'; key: string; sx: number; sy: number; ow: number; oh: number }
   | { kind: 'marquee'; x0: number; y0: number; basePhotos: number[]; baseShapes: string[]; last: string }
   | { kind: 'pan'; sx: number; sy: number; sl: number; st: number }
@@ -509,14 +509,14 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
     drag.current = { kind: 'frameDraw', x0: p.x, y0: p.y }
     capture(e)
   }
-  const onFrameDown = (e: React.PointerEvent, fi: number, kind: 'frame' | 'resize') => {
+  const onFrameDown = (e: React.PointerEvent, fi: number, kind: 'frame' | 'resize', edge = 'se') => {
     e.stopPropagation()
     if (panWanted(e)) { startPan(e); return }
     e.preventDefault()
     if (tool === 'frame') { startFrameDraw(e); return }
     if (tool !== 'select') setTool('select')
     const f = frames[fi]
-    if (kind === 'resize') { drag.current = { kind, fi, sx: e.clientX, sy: e.clientY, of: { ...f } }; capture(e); return }
+    if (kind === 'resize') { drag.current = { kind, fi, sx: e.clientX, sy: e.clientY, of: { ...f }, edge }; capture(e); return }
     // frames lying inside this one move with it (and so do their photos and notes, which are inside this one too)
     const innerFrames = new Map(frames.map((g, j) => [j, g] as [number, Frame]).filter(([j, g]) => j !== fi && g.x >= f.x && g.y >= f.y && g.x + g.w <= f.x + f.w && g.y + g.h <= f.y + f.h).map(([j, g]) => [j, { ...g }]))
     const photos = items.filter(it => centerIn(itemRect(it), f)).map(i => i.id)
@@ -588,7 +588,8 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
       inner.current?.style.setProperty('--mdx', mx + 'px')
       inner.current?.style.setProperty('--mdy', my + 'px')
     } else if (d.kind === 'resize') {
-      setFrames(prev => prev.map((f, i) => (i === d.fi ? { ...f, w: Math.max(160, sn(d.of.w + dx)), h: Math.max(120, sn(d.of.h + dy)) } : f)))
+      const r = resizeRect(d.of, d.edge, dx, dy, sn)
+      setFrames(prev => prev.map((f, i) => (i === d.fi ? { ...f, ...r } : f)))
     } else if (d.kind === 'note-resize') {
       setShapes(prev => prev.map(x => (x.kind === 'note' && x.key === d.key ? { ...x, w: Math.max(80, sn(d.ow + dx)), h: Math.max(50, sn(d.oh + dy)) } : x)))
     }
@@ -729,7 +730,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
   useEffect(() => { measureSeen() }, [zoom])
   const keepAt = useRef<{ bx: number; by: number; vx: number; vy: number } | null>(null)
   const zoomTo = (z: number, at?: { clientX: number; clientY: number }) => {
-    const nz = Math.min(MAX_ZOOM, Math.max(.2, +z.toFixed(2)))
+    const nz = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, +z.toFixed(3)))
     const w = wrap.current
     if (w) {
       const r = w.getBoundingClientRect()
@@ -767,7 +768,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
     const w = wrap.current
     if (!w || !r) return
     const pad = 60
-    const nz = Math.min(maxZoom, Math.max(.2, +Math.min((w.clientWidth - 2 * pad) / Math.max(r.w, 1), (w.clientHeight - 2 * pad) / Math.max(r.h, 1)).toFixed(2)))
+    const nz = Math.min(maxZoom, Math.max(MIN_ZOOM, +Math.min((w.clientWidth - 2 * pad) / Math.max(r.w, 1), (w.clientHeight - 2 * pad) / Math.max(r.h, 1)).toFixed(3)))
     const cx = r.x + r.w / 2, cy = r.y + r.h / 2
     if (nz === zoomRef.current) { w.scrollTo({ left: (cx - ox) * nz - w.clientWidth / 2, top: (cy - oy) * nz - w.clientHeight / 2, behavior: 'smooth' }); return }
     goTo.current = { cx, cy }
@@ -827,6 +828,21 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
     if (!selFrames.length) return
     checkpoint()
     const nf = frames.map((f, i) => (selFrames.includes(i) ? { ...f, ...p } : f)); setFrames(nf); save(items, nf, true)
+  }
+  // "Fit to photos": each picked frame shrinks or grows round its photos, notes and inner frames (one undo step)
+  const fitFrames = (idx: number[]) => {
+    const nf = frames.map((f, i) => {
+      if (!idx.includes(i)) return f
+      const inside: Rect[] = [
+        ...shown.filter(it => centerIn(itemRect(it), f)).map(itemRect),
+        ...notes.filter(n => centerIn(n, f)),
+        ...frames.filter((g, j) => j !== i && g.x >= f.x && g.y >= f.y && g.x + g.w <= f.x + f.w && g.y + g.h <= f.y + f.h),
+      ]
+      const r = fitFrame(inside)
+      return r ? { ...f, ...r } : f
+    })
+    if (snapSig({ items, frames: nf, shapes }) === snapSig({ items, frames, shapes })) { s.toast(idx.length > 1 ? 'Nothing to fit: the frames are empty or already fit' : 'Nothing to fit: the frame is empty or already fits'); return }
+    checkpoint(); setFrames(nf); framesDirty.current = true; save(items, nf, true)
   }
   const deleteFrames = async (idx: number[]) => {
     if (!idx.length) return
@@ -961,10 +977,11 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                 onPointerDownCapture={touchDown} onPointerMoveCapture={touchMove} onPointerUpCapture={touchUp} onPointerCancelCapture={touchUp}>
                 <div className="canvas" data-bg="1" style={{ width: W * zoom, height: H * zoom }} onPointerDown={onBgDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
                   onDoubleClick={e => { if (tool === 'select' && (e.target as HTMLElement).dataset?.bg) addNote(toBoard(e)) }}>
-                  <div ref={inner} data-bg="1" style={{ transform: `scale(${zoom}) translate(${-ox}px, ${-oy}px)`, transformOrigin: '0 0', width: W, height: H, position: 'absolute', left: 0, top: 0, ...(marks ? { '--bz': (1 / zoom).toFixed(3) } as React.CSSProperties : {}) }}>
+                  <div ref={inner} data-bg="1" style={{ transform: `scale(${zoom}) translate(${-ox}px, ${-oy}px)`, transformOrigin: '0 0', width: W, height: H, position: 'absolute', left: 0, top: 0, '--bz': (1 / zoom).toFixed(3) } as React.CSSProperties}>
                     {frameOrder.map(i => { const f = frames[i]; const grp = isFolder && (f.sub_id != null || f.group) ? groups.get(f.sub_id ?? -1) ?? null : undefined; return (
                       <div key={f.id ?? 'n' + i} data-bg="1" data-sub={f.sub_id ?? undefined} className={'frame' + (grp !== undefined ? ' group' + (linked ? '' : ' loose') : '') + (f.maybe ? ' maybe' : '') + (moving?.frames.has(i) ? ' moving' : '') + (selFrames.includes(i) ? ' fsel' : '')}
-                        style={{ left: f.x, top: f.y, width: f.w, height: f.h, ...frameLook(f) }}>
+                        style={{ left: f.x, top: f.y, width: f.w, height: f.h, ...frameLook(f) }}
+                        onPointerDown={e => { if (s.isMobile && e.target === e.currentTarget && selFrames.length === 1 && selFrames[0] === i) onFrameDown(e, i, 'frame') }}>
                         {(['l', 'r', 'b'] as const).map(side => <span key={side} className={'fedge ' + side} onPointerDown={e => onFrameDown(e, i, 'frame')} />)}
                         {editFrame === i
                           ? <input className="fl fl-in" autoFocus defaultValue={f.label} aria-label="Frame name" onPointerDown={e => e.stopPropagation()} onFocus={e => e.target.select()}
@@ -983,7 +1000,10 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                               {isFolder && !linked && <span className="fcount">{insideCount(f)}</span>}
                             </span>}
                         <button className="fx" aria-label={`Remove frame ${f.label}`} onPointerDown={e => e.stopPropagation()} onClick={() => deleteFrame(i)}>×</button>
-                        <span className="rs" onPointerDown={e => onFrameDown(e, i, 'resize')} />
+                        {selFrames.length === 1 && selFrames[0] === i
+                          // the picked frame: handles on every corner and side, the same size on screen at any zoom (--bz)
+                          ? FRAME_HANDLES.map(h => <span key={h} className={'fh ' + h} aria-label={`Resize frame (${h})`} onPointerDown={e => onFrameDown(e, i, 'resize', h)} />)
+                          : <span className="rs" onPointerDown={e => onFrameDown(e, i, 'resize')} />}
                       </div>
                     ) })}
                     {shown.map(it => {
@@ -1071,9 +1091,11 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                     </div>
                   )}
                 </div>
-                <span className="sep" />
-                <button disabled={!undoStack.current.length} title={`Undo (${keysOf('undo').join(', ') || 'no key'})`} aria-label="Undo" onClick={undo}>{TOOL_ICONS.undo}</button>
-                <button disabled={!redoStack.current.length} title={`Redo (${keysOf('redo').join(', ') || 'no key'})`} aria-label="Redo" onClick={redo}>{TOOL_ICONS.redo}</button>
+                {!s.isMobile && <>
+                  <span className="sep" />
+                  <button disabled={!undoStack.current.length} title={`Undo (${keysOf('undo').join(', ') || 'no key'})`} aria-label="Undo" onClick={undo}>{TOOL_ICONS.undo}</button>
+                  <button disabled={!redoStack.current.length} title={`Redo (${keysOf('redo').join(', ') || 'no key'})`} aria-label="Redo" onClick={redo}>{TOOL_ICONS.redo}</button>
+                </>}
               </div>
               {selFrames.length > 0 && !selPhotosHere.length && !nSh && (
                 <div className="bselbar">
@@ -1087,6 +1109,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                     ))}
                   </div>
                   {selFrames.length === 1 && <button className="btn" onClick={() => setEditFrame(selFrames[0])}>Rename</button>}
+                  <button className="btn" onClick={() => fitFrames(selFrames)} title="Resize the frame round its photos, notes and frames">Fit to photos</button>
                   <button className="btn" onClick={() => { const r = frames[selFrames[0]]; if (r) showRect(r) }}>Go to</button>
                   <button className="btn" onClick={() => deleteFrames(selFrames)} title={keysOf('boardDelete').join(', ')}>Delete {isFolder && linked ? 'series' : 'frame' + (selFrames.length > 1 ? 's' : '')}</button>
                 </div>
@@ -1116,6 +1139,9 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                     ? linked ? `Each frame is a series in ${name}. Moving a photo to another frame moves it to that series.` : 'Free board. Frames here are only visual groups; the order comes from the strip.'
                     : parent ? `Free board: inside the folder ${parent} the order of this series comes from the folder.` : 'Free board. Moving photos does not change the order; it comes from the strip.'}</span>
                 </div>
+              )}
+              {s.isMobile && (  // the phone: Undo / Redo as real buttons by the zoom, where a thumb finds them
+                <UndoBar canUndo={undoStack.current.length > 0} canRedo={redoStack.current.length > 0} onUndo={undo} onRedo={redo} />
               )}
               <div className="bzoom">
                 <button onClick={() => zoomTo(stepZoom(zoom, -1))} aria-label="Zoom out" title={'Zoom out (' + keysOf('zoomOut').join(', ') + ', or Ctrl + wheel)'}>−</button>
