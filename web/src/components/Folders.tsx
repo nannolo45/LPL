@@ -5,6 +5,7 @@ import { useBackLayer } from '../back'
 import { fmtMonth } from '../fields'
 import { RetryImg } from './RetryImg'
 import { updatePreviews } from './RenderProgress'
+import { gesture } from '../gestures'
 
 // The last folder list is kept (in memory and in the browser) so the page shows at once; it's refreshed in the background.
 let lastFolders: FoldersResult | null = null
@@ -121,7 +122,8 @@ export function FoldersView({ tiles: tl, find }: { tiles?: { perRow: number; inf
       setPicked([f.path])
       return
     }
-    if (picking || e.ctrlKey || e.metaKey || e.shiftKey) {
+    // the phone: a tap opens, or selects (Settings › Gestures)
+    if (picking || e.ctrlKey || e.metaKey || e.shiftKey || (s.isMobile && gesture('folders.folder.tap', true) === 'select')) {
       if (e.shiftKey && lastPick.current) {
         const ps = children.map(c => c.path)
         const a = ps.indexOf(lastPick.current), b = ps.indexOf(f.path)

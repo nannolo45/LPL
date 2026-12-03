@@ -11,6 +11,7 @@ import { useBackLayer } from '../back'
 import { aspectOf, clampPerRow, clampTiles, clampZoom, TILES_PER_ROW, filterLabel, groupPhotos, isBW, isListType, justifiedRows, Layout, LayoutPage, Orient, overlayClass, pageLayout, Shows, sortLabel, switchTo } from '../phonelayout'
 import { getPhoneLayout, getPhoneTab, setPhoneLayout, setPhoneTab, usePhoneLayout, usePhoneTab } from '../phonestate'
 import { phoneTabKey } from '../phonetabs'
+import { gesture } from '../gestures'
 
 const getPhoneLayoutOwn = () => getPhoneLayout().tabRemembers
 
@@ -178,6 +179,12 @@ function usePress(selecting: boolean, onOpen: (p: Photo) => void, onLong: (p: Ph
   const s = useStore()
   const timer = useRef<number>(0), longed = useRef(false), at = useRef<[number, number]>([0, 0])
   const selSet = new Set(s.sel)
+  // what a tap and a long press do: Settings › Gestures (src/gestures.ts)
+  const act = (g: string, p: Photo) => {
+    if (g === 'open') onOpen(p)
+    else if (g === 'select') onLong(p)
+    else if (g === 'fullscreen') { const k = s.items.findIndex(x => x.id === p.id); if (k >= 0) s.setFullscreen({ list: s.items, index: k }) }
+  }
   return (p: Photo) => ({
     'data-pid': p.id,
     'aria-label': p.filename,
@@ -185,7 +192,7 @@ function usePress(selecting: boolean, onOpen: (p: Photo) => void, onLong: (p: Ph
     onPointerDown: (e: React.PointerEvent) => {
       longed.current = false; at.current = [e.clientX, e.clientY]
       window.clearTimeout(timer.current)
-      timer.current = window.setTimeout(() => { longed.current = true; onLong(p) }, 480)
+      timer.current = window.setTimeout(() => { longed.current = true; act(gesture('library.photo.long', true), p) }, 480)
     },
     onPointerMove: (e: React.PointerEvent) => { if (Math.abs(e.clientX - at.current[0]) + Math.abs(e.clientY - at.current[1]) > 10) window.clearTimeout(timer.current) },
     onPointerUp: () => window.clearTimeout(timer.current),
@@ -193,7 +200,7 @@ function usePress(selecting: boolean, onOpen: (p: Photo) => void, onLong: (p: Ph
     onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
     onClick: () => {
       if (longed.current) { longed.current = false; return }
-      if (selecting) s.setSel(selSet.has(p.id) ? s.sel.filter(x => x !== p.id) : [...s.sel, p.id]); else onOpen(p)
+      if (selecting) s.setSel(selSet.has(p.id) ? s.sel.filter(x => x !== p.id) : [...s.sel, p.id]); else act(gesture('library.photo.tap', true), p)
     },
   })
 }

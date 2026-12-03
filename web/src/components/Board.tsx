@@ -16,6 +16,7 @@ import { selectionIds } from '../devices'
 import { FindCount, FindReq, useFind } from '../find'
 import { MiroFind } from './MiroFind'
 import { UndoBar } from './UndoBar'
+import { gesture } from '../gestures'
 import { fitFrame, MAX_ZOOM, MIN_ZOOM, resizeRect, stepZoom } from '../boardgeom'
 
 type Item = Photo & { x: number; y: number }
@@ -103,7 +104,7 @@ type Drag =
   | { kind: 'frameDraw'; x0: number; y0: number }
   | { kind: 'resize'; fi: number; sx: number; sy: number; of: Frame; edge: string }  // edge: the sides that move, e.g. 'se', 'n', 'w'
   | { kind: 'note-resize'; key: string; sx: number; sy: number; ow: number; oh: number }
-  | { kind: 'marquee'; x0: number; y0: number; basePhotos: number[]; baseShapes: string[]; last: string }
+  | { kind: 'marquee'; x0: number; y0: number; basePhotos: number[]; baseShapes: string[]; last: string; armTap?: boolean }  // armTap: a double tap's marquee (no drag: the next drag draws it)
   | { kind: 'pan'; sx: number; sy: number; sl: number; st: number; tap?: boolean }  // tap: a finger on the empty board (no move: deselect)
   | { kind: 'arrow'; a: BoardEnd }
   | { kind: 'pinch'; d0: number; z0: number }
@@ -483,13 +484,47 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
 
   // a tap or click where there is no photo or note: inside a frame picks that frame (the innermost), on the empty
   // board nothing stays picked
+  // (what a tap does is Settings › Gestures: src/gestures.ts)
   const tapAt = (p: Pt) => {
     const hit = frames.map((f, i) => ({ f, i })).filter(({ f }) => ptIn(p, f)).sort((a, b) => a.f.w * a.f.h - b.f.w * b.f.h)[0]
+    const g = gesture(hit ? 'board.frame.tap' : 'board.empty.tap', s.isMobile)
+    if (g === 'nothing') return
+    if (g === 'fit') { fitAll(); return }
+    if (g === 'zoom' && hit) { showRect(hit.f); return }
     s.setSel([]); setSelShapes([]); setEditFrame(null)
-    setSelFrames(hit ? [hit.i] : [])
+    setSelFrames(hit && g === 'select' ? [hit.i] : [])
+  }
+  // a double tap / double-click on the empty board (or a frame's inside): a rectangle, a note, fit, or nothing
+  const rectArmed = useRef(false)  // "tap twice, then drag": the next drag on the board draws a rectangle
+  const lastBgTap = useRef<{ t: number; x: number; y: number } | null>(null)
+  const emptyDouble = (p: Pt, touch: boolean): 'marquee' | null => {
+    const g = gesture('board.empty.double', s.isMobile)
+    if (g === 'note') { addNote(p); return null }
+    if (g === 'fit') { fitAll(); return null }
+    if (g === 'rect' && touch) return 'marquee'
+    return null
   }
   const onBgDown = (e: React.PointerEvent) => {
     if (e.target !== e.currentTarget && !(e.target as HTMLElement).dataset?.bg) return
+    if (e.pointerType === 'touch' && tool === 'select' && !editing) {
+      const now = Date.now(), lt = lastBgTap.current
+      lastBgTap.current = { t: now, x: e.clientX, y: e.clientY }
+      const twice = !!lt && now - lt.t < 330 && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < 40
+      if (twice || rectArmed.current) {
+        lastBgTap.current = null
+        const was = rectArmed.current
+        rectArmed.current = false
+        if (was || emptyDouble(toBoard(e), true) === 'marquee') {  // the finger stays down and draws the rectangle
+          e.preventDefault()
+          const p = toBoard(e)
+          s.setSel([]); setSelShapes([]); setSelFrames([])
+          drag.current = { kind: 'marquee', x0: p.x, y0: p.y, basePhotos: [], baseShapes: [], last: '', armTap: !was }
+          capture(e)
+          return
+        }
+        return
+      }
+    }
     if (panWanted(e, true)) { startPan(e); if (drag.current?.kind === 'pan' && e.pointerType === 'touch') drag.current.tap = true; return }
     if (e.button !== 0) return
     e.preventDefault()
@@ -613,7 +648,9 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
     if (d.kind === 'marquee') {
       setMarquee(null)
       const p = toBoard(e)
-      if (Math.hypot(p.x - d.x0, p.y - d.y0) * zoom < 6 && !d.basePhotos.length && !d.baseShapes.length) tapAt(p)  // a click, not a drag
+      const still = Math.hypot(p.x - d.x0, p.y - d.y0) * zoom < 6
+      if (still && d.armTap) { rectArmed.current = true; s.toast('Rectangle select: drag over what you want'); return }  // tapped twice without dragging
+      if (still && !d.basePhotos.length && !d.baseShapes.length) tapAt(p)  // a click, not a drag
       return
     }
     if (d.kind === 'frameDraw') {
@@ -922,7 +959,10 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
   const deleteFrame = (fi: number) => deleteFrames([fi])
   const selPhotosHere = s.sel.filter(id => byPhoto.has(id))
   const photoDouble = (id: number) => {
-    const how = opt.boardPhotoDouble
+    const g = gesture('board.photo.double', s.isMobile)
+    if (g === 'nothing') return
+    if (g === 'add') { if (!s.sel.includes(id)) s.setSel([...s.sel, id]); return }
+    const how = g === 'open' ? opt.boardPhotoDouble : g
     if (how === 'darktable') { s.editInDarktable([id]); return }
     const list = [...order, ...shown.filter(it => !pos.has(it.id))]
     const k = list.findIndex(it => it.id === id)
@@ -1008,7 +1048,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                 }}
                 onPointerDownCapture={touchDown} onPointerMoveCapture={touchMove} onPointerUpCapture={touchUp} onPointerCancelCapture={touchUp}>
                 <div className="canvas" data-bg="1" style={{ width: W * zoom, height: H * zoom }} onPointerDown={onBgDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
-                  onDoubleClick={e => { if (tool === 'select' && (e.target as HTMLElement).dataset?.bg) addNote(toBoard(e)) }}>
+                  onDoubleClick={e => { if (tool === 'select' && (e.target as HTMLElement).dataset?.bg) emptyDouble(toBoard(e), false) }}>
                   <div ref={inner} data-bg="1" style={{ transform: `scale(${zoom}) translate(${-ox}px, ${-oy}px)`, transformOrigin: '0 0', width: W, height: H, position: 'absolute', left: 0, top: 0, '--bz': (1 / zoom).toFixed(3) } as React.CSSProperties}>
                     {frameOrder.map(i => { const f = frames[i]; const grp = isFolder && (f.sub_id != null || f.group) ? groups.get(f.sub_id ?? -1) ?? null : undefined; return (
                       <div key={f.id ?? 'n' + i} data-bg="1" data-sub={f.sub_id ?? undefined} className={'frame' + (grp !== undefined ? ' group' + (linked ? '' : ' loose') : '') + (f.maybe ? ' maybe' : '') + (moving?.frames.has(i) ? ' moving' : '') + (selFrames.includes(i) ? ' fsel' : '')}
@@ -1018,7 +1058,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                         {editFrame === i
                           ? <input className="fl fl-in" autoFocus defaultValue={f.label} aria-label="Frame name" onPointerDown={e => e.stopPropagation()} onFocus={e => e.target.select()}
                               onBlur={e => renameFrame(i, e.target.value)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setEditFrame(null) }} />
-                          : <span className="fl" onPointerDown={e => onFrameDown(e, i, 'frame')} onDoubleClick={e => { e.stopPropagation(); setEditFrame(i) }} title="Drag here or by the edges to move the frame with what's inside; double-click the name to rename">
+                          : <span className="fl" onPointerDown={e => onFrameDown(e, i, 'frame')} onDoubleClick={e => { e.stopPropagation(); const g = gesture('board.frame.double', s.isMobile); if (g === 'rename') setEditFrame(i); else if (g === 'zoom') showRect(f) }} title="Drag here or by the edges to move the frame with what's inside; double-click the name to rename">
                               {grp !== undefined && <span className="fl-folder"><FolderIcon size={15} /></span>}
                               <span className="fl-t">{f.label}{f.maybe ? ' · not in series' : ''}</span>
                               {grp && <span className="fchip" title={`This frame is the folder ${f.label}: the frames in it are its series`} style={f.color ? { background: hexA(f.color, .22), borderColor: hexA(f.color, .6) } : undefined}>

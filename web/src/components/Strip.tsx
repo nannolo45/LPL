@@ -15,6 +15,7 @@ import { FolderIcon } from './SeriesTree'
 import { VersionBadge } from './Versions'
 import { byDay, tray, useTray } from '../tray'
 import { FindCount, FindReq, useFind } from '../find'
+import { gesture } from '../gestures'
 
 const hexA = (hex: string, a: number) => { const n = parseInt(hex.slice(1), 16); return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})` }
 const LinkIcon = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 14a4.5 4.5 0 006.4 0l3-3a4.5 4.5 0 00-6.4-6.4l-1.2 1.2" /><path d="M14 10a4.5 4.5 0 00-6.4 0l-3 3a4.5 4.5 0 006.4 6.4l1.2-1.2" /></svg>
@@ -790,10 +791,17 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
       if (was && !was.moved && was.kind === 'photos' && e.type === 'touchend') {
         if (e.cancelable) e.preventDefault()  // no click after it
         const id = was.id as number, now = Date.now()
-        if (lastTap && lastTap.id === id && now - lastTap.t < 350) { lastTap = null; openPhoto(id); return }
+        // what a tap and a double tap do: Settings › Gestures (src/gestures.ts)
+        if (lastTap && lastTap.id === id && now - lastTap.t < 350) {
+          lastTap = null
+          const g = gesture('strip.photo.double', true)
+          if (g === 'fullscreen') openPhoto(id); else if (g === 'darktable') s.editInDarktable([id])
+          return
+        }
         lastTap = { id, t: now }
-        const st = state.current
-        s.setSel(st.sel.length === 1 && st.sel[0] === id ? [] : [id])
+        const st = state.current, g = gesture('strip.photo.tap', true)
+        if (g === 'fullscreen') { lastTap = null; openPhoto(id); return }
+        if (g === 'select') s.setSel(st.sel.length === 1 && st.sel[0] === id ? [] : [id])
       }
     }
     const menu = (e: Event) => { if ((e.target as HTMLElement).closest?.('.sth, .lane-grip')) e.preventDefault() }  // no "save image" menu on a long press
