@@ -2070,6 +2070,9 @@ def _move_before(b: "_NestBoard", f: dict, T: dict) -> None:
     tx, ty = T["x"], T["y"]
     sibs = [g for g in frames_sorted(b.frames) if id(g) not in blk and par[id(g)] is P and not g["maybe"]]
     after = sibs[sibs.index(T):]
+    # first out of the way, with exactly what is in it: what moves down below must not land where it was and be
+    # carried along with it afterwards (photos "appearing" in a frame moved to the top)
+    b.move_block(f, -100000, -100000)
     if P is not None:
         b.grow(P, dy)  # pushes what lies below the holder (and grows the holders around it)
     # (re-read: grow moved frames) T's siblings from T on move down, each with what is in it
@@ -2126,7 +2129,12 @@ def series_strip_frames(sid: int, body: Dict[str, Any] = Body(...)):
             f = b.new_frame(label[:120], max(1, len(ids)))
             if ids:
                 b.lay(f, ids)
-            if g is not None:
+            # first: at the top of the strip (top-left on the board) or first in its holder, the rest moving down
+            par = frame_parents(b.frames)
+            kids = [x for x in frames_sorted(b.frames) if x is not f and not x["maybe"] and par[id(x)] is g] if body.get("first") else []
+            if kids:
+                _move_before(b, f, kids[0])
+            elif g is not None:
                 b.put_into(f, g)
         elif op == "move":
             f = byid.get(int(body.get("frame") or 0))

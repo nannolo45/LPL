@@ -481,6 +481,13 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
     } else startMove(e, photos, sh, obj)  // a plain click (no drag) on a selected one selects just it
   }
 
+  // a tap or click where there is no photo or note: inside a frame picks that frame (the innermost), on the empty
+  // board nothing stays picked
+  const tapAt = (p: Pt) => {
+    const hit = frames.map((f, i) => ({ f, i })).filter(({ f }) => ptIn(p, f)).sort((a, b) => a.f.w * a.f.h - b.f.w * b.f.h)[0]
+    s.setSel([]); setSelShapes([]); setEditFrame(null)
+    setSelFrames(hit ? [hit.i] : [])
+  }
   const onBgDown = (e: React.PointerEvent) => {
     if (e.target !== e.currentTarget && !(e.target as HTMLElement).dataset?.bg) return
     if (panWanted(e, true)) { startPan(e); if (drag.current?.kind === 'pan' && e.pointerType === 'touch') drag.current.tap = true; return }
@@ -601,9 +608,14 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
     drag.current = null
     const started = dragCp.current
     dragCp.current = false
-    if (d.kind === 'pan' && d.tap && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 8) { s.setSel([]); setSelShapes([]); setSelFrames([]); setEditFrame(null); return }  // a tap on the empty board: nothing picked
+    if (d.kind === 'pan' && d.tap && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 8) { tapAt(toBoard(e)); return }  // a tap: the frame there, or nothing
     if (d.kind === 'pan' || d.kind === 'pinch') return
-    if (d.kind === 'marquee') { setMarquee(null); return }
+    if (d.kind === 'marquee') {
+      setMarquee(null)
+      const p = toBoard(e)
+      if (Math.hypot(p.x - d.x0, p.y - d.y0) * zoom < 6 && !d.basePhotos.length && !d.baseShapes.length) tapAt(p)  // a click, not a drag
+      return
+    }
     if (d.kind === 'frameDraw') {
       setMarquee(null)
       const p = toBoard(e)

@@ -974,3 +974,65 @@ def test_strip_frames_move_and_delete(lib):
     ok(c.post("/api/series/%d/strip/frames" % sid, json={"op": "delete", "frame": fid["G"], "into": None}))
     lanes = {la["label"]: [p["id"] for p in la["photos"]] for la in ok(c.get("/api/series/%d/strip" % sid))["lanes"]}
     assert "G" not in lanes and lanes["A"] == [ids[30]]
+
+
+def _rects_ok(c, sid):
+    bd = ok(c.get("/api/series/%d/board" % sid))
+    fr = [f for f in bd["frames"]]
+    def nested(a, b):
+        return (a["x"] >= b["x"] and a["y"] >= b["y"] and a["x"] + a["w"] <= b["x"] + b["w"] and a["y"] + a["h"] <= b["y"] + b["h"])
+    bad = [(a["label"], b["label"]) for i, a in enumerate(fr) for b in fr[i + 1:]
+           if a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"] and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"] and not nested(a, b) and not nested(b, a)]
+    return bad
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_new_frame_to_the_top_keeps_membership(lib, nested):
+    """A new frame dragged to the top of the strip takes no photo that was not in it; frames do not overlap."""
+    c, ids = lib
+    sid = ok(c.post("/api/series", json={"name": uniq("Top"), "ids": ids[40:50]}))["id"]
+    items = [{"id": ids[40 + k], "x": 60 + (k % 2) * 180, "y": 90 + (k // 2) * 140} for k in range(4)] + \
+            [{"id": ids[44 + k], "x": 60 + (k % 2) * 180, "y": 520 + (k // 2) * 140} for k in range(4)] + \
+            [{"id": ids[48], "x": 60, "y": 950}, {"id": ids[49], "x": 240, "y": 950}]  # two loose photos below
+    fr = [{"label": "A", "x": 40, "y": 40, "w": 900, "h": 400, "maybe": 0}, {"label": "B", "x": 40, "y": 470, "w": 900, "h": 400, "maybe": 0}]
+    if nested:
+        fr = [{"label": "G", "x": 20, "y": 10, "w": 960, "h": 880, "maybe": 0}] + fr
+    bd = ok(c.put("/api/series/%d/board" % sid, json={"items": items, "frames": fr}))
+    fid = {f["label"]: f["id"] for f in bd["frames"]}
+    lanes = lambda: {la["label"]: sorted(p["id"] for p in la["photos"]) for la in ok(c.get("/api/series/%d/strip" % sid))["lanes"]}
+    before = lanes()
+    st = ok(c.post("/api/series/%d/strip/frames" % sid, json={"op": "new", "label": "N", "into": None}))
+    nf = [l for l in st["lanes"] if l["label"] == "N"][0]["key"]
+    assert lanes()["N"] == [] and _rects_ok(c, sid) == []
+    top = "f%d" % fid["G" if nested else "A"]
+    if nested:
+        ok(c.post("/api/series/%d/strip/frames" % sid, json={"op": "move", "frame": int(nf[1:]), "before": fid["G"], "into": None}))
+    else:
+        ok(c.post("/api/series/%d/strip/lanes" % sid, json={"lane": nf, "before": top}))
+    after = lanes()
+    assert after["N"] == [], after
+    assert {k: v for k, v in after.items() if k != "N"} == before
+    assert _rects_ok(c, sid) == []
+
+
+def test_new_frame_first(lib):
+    """"+ Add › New frame": first in the strip (top of the board), photos untouched, no overlap; "New frame here": first in its holder."""
+    c, ids = lib
+    sid = ok(c.post("/api/series", json={"name": uniq("First"), "ids": ids[40:46]}))["id"]
+    items = [{"id": ids[40 + k], "x": 60 + k * 180, "y": 120} for k in range(2)] + [{"id": ids[42 + k], "x": 60 + k * 180, "y": 560} for k in range(2)] + \
+            [{"id": ids[44], "x": 60, "y": 950}, {"id": ids[45], "x": 240, "y": 950}]
+    fr = [{"label": "G", "x": 20, "y": 10, "w": 960, "h": 880, "maybe": 0}, {"label": "A", "x": 40, "y": 60, "w": 900, "h": 350, "maybe": 0},
+          {"label": "B", "x": 40, "y": 500, "w": 900, "h": 350, "maybe": 0}]
+    bd = ok(c.put("/api/series/%d/board" % sid, json={"items": items, "frames": fr}))
+    fid = {f["label"]: f["id"] for f in bd["frames"]}
+    lanes = lambda: {la["label"]: sorted(p["id"] for p in la["photos"]) for la in ok(c.get("/api/series/%d/strip" % sid))["lanes"]}
+    before = lanes()
+    st = ok(c.post("/api/series/%d/strip/frames" % sid, json={"op": "new", "label": "N", "into": None, "first": True}))
+    assert st["ftree"][0]["lane"] == [l for l in st["lanes"] if l["label"] == "N"][0]["key"]
+    st = ok(c.post("/api/series/%d/strip/frames" % sid, json={"op": "new", "label": "M", "into": fid["G"], "first": True}))
+    t = [(e.get("lane") or "h%d" % e["frame"], e["depth"]) for e in st["ftree"]]
+    m = [l for l in st["lanes"] if l["label"] == "M"][0]["key"]
+    assert t[t.index(("h%d" % fid["G"], 0)) + 1] == (m, 1)
+    after = lanes()
+    assert after.pop("N") == [] and after.pop("M") == [] and after == before
+    assert _rects_ok(c, sid) == []

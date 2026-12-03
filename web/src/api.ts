@@ -331,7 +331,7 @@ export const api = {
   /** a strip dropped on another strip (drag: "s<id>" or "f<id>"): into a folder made of / around it; undo: a snapshot token */
   stripNest: (fid: number, drag: string, onto: number) => call<{ undo: number; folder: number; name: string }>('POST', `/api/series-folders/${fid}/strip/nest`, { drag, onto }),
   /** a linked series' strip: a new frame (op "new": label, into, ids) or a frame into another (op "nest": frame, into; null: out) */
-  stripFrames: (sid: number, body: { op: 'new' | 'nest' | 'move' | 'delete'; label?: string; frame?: number; into: number | null; before?: number | null; ids?: number[] }) =>
+  stripFrames: (sid: number, body: { op: 'new' | 'nest' | 'move' | 'delete'; label?: string; frame?: number; into: number | null; before?: number | null; ids?: number[]; first?: boolean }) =>
     call<StripData & { undo: number }>('POST', `/api/series/${sid}/strip/frames`, body),
   snapshotRestore: (token: number) => call<{ ok: boolean; redo: number }>('POST', '/api/snapshots/restore', { token }),
   tlinkRestore: (t: Target, token: number) => call<{ ok: boolean }>('POST', `${tbase(t)}/link/restore`, { token }),
