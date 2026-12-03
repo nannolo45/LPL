@@ -9,10 +9,11 @@ import { useBackLayer } from '../back'
 import { DevicesSettings } from './DevicesSettings'
 import { AutotagSettingsPanel } from './Autotag'
 import { versionLine, WEB_BUILD } from '../version'
+import { GesturesSettings } from './GesturesSettings'
 
 const pretty = (k: string) => k.replace('ArrowRight', '→').replace('ArrowLeft', '←').replace('ArrowUp', '↑').replace('ArrowDown', '↓')
 
-export type SettingsSection = 'board' | 'keys' | 'devices' | 'autotag' | 'layout' | 'layout-folders'  // layout: phone only
+export type SettingsSection = 'board' | 'keys' | 'devices' | 'autotag' | 'gestures' | 'layout' | 'layout-folders'  // layout: phone only
 
 /** Settings: board options and keyboard shortcuts, saved in the library so every PC (and the phone) gets them. */
 /** Which build is running (page and server; both when they differ). */
@@ -70,18 +71,20 @@ export function SettingsDialog({ onClose, section = 'board' }: { onClose: () => 
               <button className={sec === 'keys' ? 'on' : ''} onClick={() => setSec('keys')}>Keyboard shortcuts</button>
               <button className={sec === 'devices' ? 'on' : ''} onClick={() => setSec('devices')}>Devices &amp; library</button>
               <button className={sec === 'autotag' ? 'on' : ''} onClick={() => setSec('autotag')}>Auto-tagging</button>
+              <button className={sec === 'gestures' ? 'on' : ''} onClick={() => setSec('gestures')}>Gestures</button>
             </nav>
           )}
           <div className="settings-main">
             {s.isMobile && (
               <div className="seg" role="group" aria-label="Settings sections" style={{ marginBottom: 10 }}>
-                <button className={sec !== 'devices' && sec !== 'autotag' ? 'on' : ''} aria-pressed={sec !== 'devices' && sec !== 'autotag'} onClick={() => setSec('layout')}>Layout &amp; views</button>
+                <button className={sec !== 'devices' && sec !== 'autotag' && sec !== 'gestures' ? 'on' : ''} aria-pressed={sec !== 'devices' && sec !== 'autotag' && sec !== 'gestures'} onClick={() => setSec('layout')}>Layout &amp; views</button>
+                <button className={sec === 'gestures' ? 'on' : ''} aria-pressed={sec === 'gestures'} onClick={() => setSec('gestures')}>Gestures</button>
                 <button className={sec === 'devices' ? 'on' : ''} aria-pressed={sec === 'devices'} onClick={() => setSec('devices')}>Devices &amp; library</button>
                 <button className={sec === 'autotag' ? 'on' : ''} aria-pressed={sec === 'autotag'} onClick={() => setSec('autotag')}>Auto-tagging</button>
               </div>
             )}
             {s.isMobile && (sec === 'layout' || sec === 'layout-folders' || sec === 'board') ? <PhoneLayoutSettings start={layoutStart} boardSettings={<BoardSettings phone inLayout />} />
-              : sec === 'board' ? <BoardSettings phone={s.isMobile} /> : sec === 'devices' ? <DevicesSettings /> : sec === 'autotag' ? <AutotagSettingsPanel /> : <ShortcutsPanel rec={rec} setRec={setRec} note={note} />}
+              : sec === 'board' ? <BoardSettings phone={s.isMobile} /> : sec === 'devices' ? <DevicesSettings /> : sec === 'autotag' ? <AutotagSettingsPanel /> : sec === 'gestures' ? <GesturesSettings /> : <ShortcutsPanel rec={rec} setRec={setRec} note={note} />}
           </div>
         </div>
         <VersionLine />

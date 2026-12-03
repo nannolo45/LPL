@@ -1123,3 +1123,4 @@ section.lane[data-hot="frame"] .lane-h::after { content: "Into this frame"; }
 .mhead-page { flex: 0 0 auto; color: var(--soft); }
 .mhead-tabname { cursor: pointer; }
 .mhead-tab[role=button] { cursor: pointer; }
+.gest-row { gap: 8px; } .gest-row select { max-width: 58%; }
