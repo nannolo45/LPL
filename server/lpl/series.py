@@ -1912,7 +1912,7 @@ def series_strip(sid: int):
                     continue
                 if f["id"] in holders:
                     tree.append({"frame": f["id"], "depth": depth[f["id"]]})
-                    if "f%d" % f["id"] in lane_keys:  # its own photos, not in an inner frame
+                    if count.get("f%d" % f["id"]):  # its own photos, not in an inner frame (none: no empty lane under the heading)
                         tree.append({"lane": "f%d" % f["id"], "depth": depth[f["id"]] + 1})
                 elif "f%d" % f["id"] in lane_keys:
                     tree.append({"lane": "f%d" % f["id"], "depth": depth[f["id"]]})
@@ -2059,12 +2059,49 @@ class _NestBoard(Board):
         return [f for f in self.frames if f is not g and contains(g, f)]
 
 
+def _move_before(b: "_NestBoard", f: dict, T: dict) -> None:
+    """Frame f (a block: with its photos, notes, inner frames) to where frame T lies, among T's siblings (the frames
+    with the same holder; none: the top level). The holder grows by f's height plus a gap, T and the siblings after it
+    in reading order move down by as much (at the top level, loose photos and notes at or below T too)."""
+    par = frame_parents(b.frames)
+    P = par[id(T)]
+    blk = {id(x) for x in [f] + b.within(f)}
+    dy = f["h"] + 40
+    tx, ty = T["x"], T["y"]
+    sibs = [g for g in frames_sorted(b.frames) if id(g) not in blk and par[id(g)] is P and not g["maybe"]]
+    after = sibs[sibs.index(T):]
+    if P is not None:
+        b.grow(P, dy)  # pushes what lies below the holder (and grows the holders around it)
+    # (re-read: grow moved frames) T's siblings from T on move down, each with what is in it
+    _, own = b._owners()
+    loose = [i for i, o in own.items() if o is None and b.items[i]["y"] >= ty - 1] if P is None else []
+    for g in sorted(after, key=lambda g: -g["y"]):
+        b.move_block(g, g["x"], g["y"] + dy)
+    for i in loose:
+        it = b.items[i]
+        b.set_pos(i, it["x"], it["y"] + dy)
+    if P is None:
+        shapes = b.load_shapes()
+        if shapes:
+            fr = frames_sorted(b.frames)
+            moved = False
+            for obj, pt, o in b.shape_owners(shapes, fr):
+                if o is None and pt["y"] >= ty - 1:
+                    obj["y"] = pt["y"] + dy
+                    moved = True
+            if moved:
+                b.save_shapes(shapes)
+    b.move_block(f, tx, ty)
+
+
 @router.post("/api/series/{sid}/strip/frames")
 def series_strip_frames(sid: int, body: Dict[str, Any] = Body(...)):
     """The strip of a linked single series changes its board's frames (one step of the strip's Undo, answered as "undo"):
     op "new": a frame named `label`, inside frame `into` (null: below everything), with photos `ids` (members move
     out of their frames; others join the series); op "nest": frame `frame` with what is in it goes into frame `into`
-    (null: out, below everything), which grows to hold it."""
+    (null: out, below everything), which grows to hold it; op "move": frame `frame` with what is in it goes in front
+    of frame `before`, among the frames lying where that one lies (the holder grows, what follows moves down; null: below
+    everything, at the top level); op "delete": frame `frame` goes, what is in it (photos, notes, inner frames) stays."""
     s = api._series(sid)
     if s["folder_id"] or not is_linked(s):
         raise HTTPException(409, "only the frames of a linked series' own board")
@@ -2091,6 +2128,22 @@ def series_strip_frames(sid: int, body: Dict[str, Any] = Body(...)):
                 b.lay(f, ids)
             if g is not None:
                 b.put_into(f, g)
+        elif op == "move":
+            f = byid.get(int(body.get("frame") or 0))
+            T = byid.get(int(body["before"])) if body.get("before") else None
+            if f is None or (body.get("before") and T is None):
+                raise HTTPException(400, "that frame no longer exists")
+            if T is not None and (T is f or contains(f, T)):
+                raise HTTPException(400, "a frame can not go in front of a frame inside it")
+            if T is None:
+                b.put_into(f, None)
+            else:
+                _move_before(b, f, T)
+        elif op == "delete":
+            f = byid.get(int(body.get("frame") or 0))
+            if f is None:
+                raise HTTPException(400, "that frame no longer exists")
+            b.delete_frame(f)
         elif op == "nest":
             f = byid.get(int(body.get("frame") or 0))
             if f is None:
@@ -2099,7 +2152,7 @@ def series_strip_frames(sid: int, body: Dict[str, Any] = Body(...)):
                 raise HTTPException(400, "a frame can not go into itself or into a frame inside it")
             b.put_into(f, g)
         else:
-            raise HTTPException(400, "op: new or nest")
+            raise HTTPException(400, "op: new, nest, move or delete")
         sync_series(c, sid)
         c.commit()
     return {**series_strip(sid), "undo": tok}
