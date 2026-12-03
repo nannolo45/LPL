@@ -495,10 +495,15 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
     setSelFrames(hit && g === 'select' ? [hit.i] : [])
   }
   // a double tap / double-click on the empty board (or a frame's inside): a rectangle, a note, fit, or nothing
-  const rectArmed = useRef(false)  // "tap twice, then drag": the next drag on the board draws a rectangle
+  const rectArmed = useRef(false)
+  const longT = useRef(0)  // "tap twice, then drag": the next drag on the board draws a rectangle
   const lastBgTap = useRef<{ t: number; x: number; y: number } | null>(null)
+  const frameAt = (p: Pt) => frames.map((f, i) => ({ f, i })).filter(({ f }) => ptIn(p, f)).sort((a, b) => a.f.w * a.f.h - b.f.w * b.f.h)[0]
   const emptyDouble = (p: Pt, touch: boolean): 'marquee' | null => {
-    const g = gesture('board.empty.double', s.isMobile)
+    const fr = frameAt(p)  // the empty space inside a frame has its own setting
+    const g = gesture(fr ? 'board.inside.double' : 'board.empty.double', s.isMobile)
+    if (fr && g === 'select') { s.setSel([]); setSelShapes([]); setSelFrames([fr.i]); return null }
+    if (fr && g === 'zoom') { showRect(fr.f); return null }
     if (g === 'note') { addNote(p); return null }
     if (g === 'fit') { fitAll(); return null }
     if (g === 'rect' && touch) return 'marquee'
@@ -525,7 +530,28 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
         return
       }
     }
-    if (panWanted(e, true)) { startPan(e); if (drag.current?.kind === 'pan' && e.pointerType === 'touch') drag.current.tap = true; return }
+    if (panWanted(e, true)) {
+      startPan(e)
+      if (drag.current?.kind === 'pan' && e.pointerType === 'touch') {
+        drag.current.tap = true
+        // a long press inside a frame (no move): a rectangle from here, or the frame (Settings › Gestures)
+        const p = toBoard(e), fr = frameAt(p), pid = e.pointerId
+        window.clearTimeout(longT.current)
+        if (fr) longT.current = window.setTimeout(() => {
+          const d = drag.current
+          if (d?.kind !== 'pan' || !d.tap) return
+          const g = gesture('board.inside.long', true)
+          if (g === 'rect') {
+            try { navigator.vibrate?.(12) } catch { /* ignore */ }
+            s.setSel([]); setSelShapes([]); setSelFrames([])
+            drag.current = { kind: 'marquee', x0: p.x, y0: p.y, basePhotos: [], baseShapes: [], last: '' }
+            void pid
+          } else if (g === 'select') { drag.current = null; s.setSel([]); setSelShapes([]); setSelFrames([fr.i]) }
+          else if (g === 'zoom') { drag.current = null; showRect(fr.f) }
+        }, 450)
+      }
+      return
+    }
     if (e.button !== 0) return
     e.preventDefault()
     if (editing) { stopEditing(editing); return }
@@ -589,6 +615,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
     const d = drag.current
     if (!d) return
     if (d.kind === 'pinch') return
+    if (d.kind === 'pan' && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 8) window.clearTimeout(longT.current)  // moving: a pan, not a long press
     if (d.kind === 'pan') { const w = wrap.current!; w.scrollLeft = d.sl - (e.clientX - d.sx); w.scrollTop = d.st - (e.clientY - d.sy); return }
     if (d.kind === 'arrow') { const b = toBoard(e); setGhost(g => (g ? { ...g, b } : g)); return }
     if (d.kind === 'frameDraw') {
@@ -643,6 +670,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
     drag.current = null
     const started = dragCp.current
     dragCp.current = false
+    window.clearTimeout(longT.current)
     if (d.kind === 'pan' && d.tap && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 8) { tapAt(toBoard(e)); return }  // a tap: the frame there, or nothing
     if (d.kind === 'pan' || d.kind === 'pinch') return
     if (d.kind === 'marquee') {
@@ -1053,7 +1081,13 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                     {frameOrder.map(i => { const f = frames[i]; const grp = isFolder && (f.sub_id != null || f.group) ? groups.get(f.sub_id ?? -1) ?? null : undefined; return (
                       <div key={f.id ?? 'n' + i} data-bg="1" data-sub={f.sub_id ?? undefined} className={'frame' + (grp !== undefined ? ' group' + (linked ? '' : ' loose') : '') + (f.maybe ? ' maybe' : '') + (moving?.frames.has(i) ? ' moving' : '') + (selFrames.includes(i) ? ' fsel' : '')}
                         style={{ left: f.x, top: f.y, width: f.w, height: f.h, ...frameLook(f) }}
-                        onPointerDown={e => { if (s.isMobile && e.target === e.currentTarget && selFrames.length === 1 && selFrames[0] === i) onFrameDown(e, i, 'frame') }}>
+                        onPointerDown={e => {
+                          if (!(s.isMobile && e.target === e.currentTarget && selFrames.length === 1 && selFrames[0] === i)) return
+                          const lt = lastBgTap.current  // the second tap of a double tap: the board's (a rectangle), not a drag of the frame
+                          if (e.pointerType === 'touch' && (rectArmed.current || (lt && Date.now() - lt.t < 330 && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < 40))) return
+                          lastBgTap.current = { t: Date.now(), x: e.clientX, y: e.clientY }
+                          onFrameDown(e, i, 'frame')
+                        }}>
                         {(['l', 'r', 'b'] as const).map(side => <span key={side} className={'fedge ' + side} onPointerDown={e => onFrameDown(e, i, 'frame')} />)}
                         {editFrame === i
                           ? <input className="fl fl-in" autoFocus defaultValue={f.label} aria-label="Frame name" onPointerDown={e => e.stopPropagation()} onFocus={e => e.target.select()}
