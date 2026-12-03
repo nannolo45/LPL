@@ -109,7 +109,7 @@ type DragState = {
   from: string                // lane the grabbed photo (or the lane header) came from
   label: string; num: number | null
   x: number; y: number
-  drop: { lane: string; slot: number; into?: number | null } | null
+  drop: { lane: string; slot: number; into?: number | null; onto?: number | null } | null
   touch: boolean
   /** photos from outside the strip (the photo panel): added where they are dropped, or to a new series */
   ext?: boolean
@@ -119,7 +119,7 @@ type DragState = {
  *  thumbnails in order. Drag a photo to another place or lane, several at once with Ctrl/Shift, a lane by its
  *  handle; on a touch screen press and hold first. While dragging nothing is drawn again by React: the lifted
  *  photo, the drop mark and the note next to the pointer are moved on the page directly. */
-export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext, onAdded, find, onFind }: {
+export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext, onAdded, find, onFind, newReq }: {
   target: Target; name: string; folder: SeriesFolder | null; ops: SeriesOps
   onInfo?: (i: StripInfo) => void; onNewSeries?: (ids?: number[]) => void
   /** filled by the strip: lets the photo panel drag photos in */
@@ -128,6 +128,8 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
   onAdded?: (ids: number[]) => void
   /** find a photo by name (the box is in the Series view's header) */
   find?: FindReq; onFind?: (c: FindCount) => void
+  /** bumped by the header's "+ Add › New strip": name a new strip in place at the end, scrolled into view */
+  newReq?: number
 }) {
   const s = useStore()
   const rev = useSeriesRev()
@@ -356,18 +358,23 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
       // a lane or a group heading among the rows of the tree: in front of the row the pointer is above (in that row's
       // folder); on the middle of a group heading: into that folder, at its end; under everything: last in the open folder
       const els = srows()
-      let slot = els.length, top = 0, into: number | null = null, left = 0
+      let slot = els.length, top = 0, into: number | null = null, left = 0, onto: number | null = null
       for (let i = 0; i < els.length; i++) {
         const b = els[i].getBoundingClientRect(), key = els[i].dataset.skey!
+        // the middle of another strip's header: into it, like apps into a folder on a home screen (its top quarter
+        // and the rest of the strip still mean "in front of it")
+        const lh = key[0] === 's' && key !== d.from ? els[i].querySelector('.lane-h')?.getBoundingClientRect() : undefined
+        if (lh && d.y > lh.top + lh.height * .25 && d.y < lh.bottom + 4) { onto = +key.slice(1); slot = i; break }
         // most of a folder heading (all but its top fifth, which is "in front of it") drops into that folder
         if (key[0] === 'f' && key !== d.from && d.y > b.top + b.height * .2 && d.y < b.bottom) { into = +key.slice(1); slot = i; top = b.bottom + 1; left = b.left - rr.left + 22; break }
         if (d.y < b.top + b.height / 2) { slot = i; top = b.top - 6; left = b.left - rr.left; break }
         top = b.bottom + 4
       }
-      d.drop = { lane: '', slot, into }
-      // the folder it would go into lights up
-      els.forEach(el => { const hot = into != null && el.dataset.skey === 'f' + into; if (hot !== !!el.dataset.hot) { if (hot) el.dataset.hot = '1'; else delete el.dataset.hot } })
-      if (m) { if (m.className !== 'strip-mark h') m.className = 'strip-mark h'; m.style.transform = `translate(${rr.left + Math.max(12, left)}px, ${top}px)`; m.style.width = rr.width - 12 - Math.max(12, left) + 'px'; m.style.height = ''; m.style.display = 'block' }
+      d.drop = { lane: '', slot, into, onto }
+      // the folder (or the strip) it would go into lights up
+      els.forEach(el => { const hot = (into != null && el.dataset.skey === 'f' + into) || (onto != null && el.dataset.skey === 's' + onto); if (hot !== !!el.dataset.hot) { if (hot) el.dataset.hot = '1'; else delete el.dataset.hot } })
+      if (m && onto != null) m.style.display = 'none'
+      else if (m) { if (m.className !== 'strip-mark h') m.className = 'strip-mark h'; m.style.transform = `translate(${rr.left + Math.max(12, left)}px, ${top}px)`; m.style.width = rr.width - 12 - Math.max(12, left) + 'px'; m.style.height = ''; m.style.display = 'block' }
     } else if (d.kind === 'lane') {
       const secs = sections()
       let slot = secs.length, top = 0
@@ -499,6 +506,15 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     const st = state.current
     if (d.drop.lane === '__new') { setNaming({ folder: target.id, ids: d.ids, ext: !!d.ext }); return }  // named in place, then made
     if (d.ext) { dropIn(d.ids, d.drop.lane, d.drop.slot); return }
+    if (d.kind === 'lane' && isFolder && d.drop.onto != null) {  // dropped on another strip: both in a folder (one undo step)
+      const onto = d.drop.onto
+      api.stripNest(target.id, d.from, onto).then(r => {
+        undoS.current.push(r.undo); redoS.current = []; setHist(h => h + 1)
+        s.toast(`In the folder “${r.name}”`, { label: 'Undo', run: () => stripStep('undo') })
+        s.reloadSeries(); s.reloadTags(); load(); told()
+      }).catch(e => { s.toast(e.message); load() })
+      return
+    }
     if (d.kind === 'lane' && isFolder) {  // a series or a subfolder to another place in the tree (the server moves frames and tags)
       const els = srows(), key = d.from, id = +key.slice(1)
       const el = d.drop.into == null ? els[d.drop.slot] : undefined
@@ -778,6 +794,11 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
   const newStrip = (folderId: number, main = false) => naming?.folder === folderId && (main || !naming.ids.length)
     ? <div key={'new' + folderId} className={'strip-new-name' + (main ? '' : ' in')}><NameEdit value={newName()} label="Name of the new strip" onDone={makeStrip} /></div>
     : null
+  useEffect(() => {
+    if (!newReq) return
+    setNaming({ folder: target.id, ids: [], ext: false })
+    window.setTimeout(() => root.current?.querySelector('.strip-new-name:not(.in)')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60)
+  }, [newReq])
   // a strip or a folder as its own board
   const openAsBoard = (t: Target) => { try { localStorage.setItem('lpl.seriesmode.' + keyOf(t), 'board') } catch { /* ignore */ } ops.open(t) }
   const laneMenu = (l: Lane): MenuItem[] | null => {

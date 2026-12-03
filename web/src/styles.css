@@ -1088,3 +1088,15 @@ td.devcheckcell, th.devcheckcell { width: 34px; padding-right: 0; }
 .strip-new-name { padding: 4px 12px; border: 1px solid var(--accent-line); border-radius: 10px; }
 .strip.phone .strip-new-name { margin: 8px 14px; }
 .strip-new-name.in { margin-left: 22px; }
+/* phone-strip-3: "Add photos" closes from its header (×, Back, Esc); on the phone the title and × share the first
+   line and stay on top while the dialog scrolls */
+.addp-x { flex: 0 0 auto; width: 40px; height: 40px; font-size: 24px; line-height: 1; }
+@media (max-width: 760px) {
+  .dialog.addp > .row:first-child { flex-wrap: wrap; position: sticky; top: -18px; z-index: 3; margin: -18px -18px 0; padding: 12px 12px 6px 18px; background: #222226; border-bottom: 1px solid var(--line); }
+  .dialog.addp > .row:first-child > .display { flex: 1 1 calc(100% - 52px); order: 0; }
+  .dialog.addp > .row:first-child > .addp-x { order: 1; }
+  .dialog.addp > .row:first-child > .btn { order: 2; }
+}
+/* phone-strip-3: a strip a dragged strip would go into (both then in one folder) */
+section.lane[data-hot] { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--accent-bg) !important; }
+section.lane[data-hot] .lane-h::after { content: "Into a folder"; margin-left: auto; padding: 2px 8px; border-radius: 9px; background: var(--accent); color: #1a1a1a; font-size: 11px; font-weight: 600; white-space: nowrap; }

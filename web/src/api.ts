@@ -328,6 +328,8 @@ export const api = {
     call<{ linked: boolean; removed_frames?: string[]; created?: string[]; created_folders?: string[]; loose?: { id: number; filename: string }[]; undo?: number }>('POST', `${tbase(t)}/link`, { linked, mode }),
   /** the strip's undo: a snapshot of what a strip edit can change; restore answers the token that brings it back (redo) */
   tsnapshot: (t: Target) => call<{ undo: number }>('POST', `${tbase(t)}/snapshot`),
+  /** a strip dropped on another strip (drag: "s<id>" or "f<id>"): into a folder made of / around it; undo: a snapshot token */
+  stripNest: (fid: number, drag: string, onto: number) => call<{ undo: number; folder: number; name: string }>('POST', `/api/series-folders/${fid}/strip/nest`, { drag, onto }),
   snapshotRestore: (token: number) => call<{ ok: boolean; redo: number }>('POST', '/api/snapshots/restore', { token }),
   tlinkRestore: (t: Target, token: number) => call<{ ok: boolean }>('POST', `${tbase(t)}/link/restore`, { token }),
   folderBoardRemove: (id: number, ids: number[]) => call<BoardData>('POST', `/api/series-folders/${id}/remove`, { ids }),

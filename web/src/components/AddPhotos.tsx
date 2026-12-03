@@ -5,6 +5,7 @@ import { LABELS } from '../fields'
 import { RATINGS, toggle } from './Left'
 import { FolderPicker } from './FolderPicker'
 import { RetryImg } from './RetryImg'
+import { useBackLayer } from '../back'
 
 // Criteria the panel edits itself; anything else carried over from the library is shown as one removable line.
 const OWN = ['names', 'folders', 'subfolders', 'ratings', 'labels', 'label_mode', 'tags', 'tag_mode', 'date_from', 'date_to', 'edited'] as const
@@ -145,6 +146,13 @@ function AddPhotosInner({ where, name, frames, lanes, lastAdd, onClose, onAdded,
   const ratings = crit.ratings || [], labels = crit.labels || [], tags = crit.tags || []
   const frameName = (f: Frame) => (f.maybe ? f.label || 'Maybe pile' : 'Frame ' + f.label)
 
+  // Back (the phone) and Escape close it, like the × in the header
+  useBackLayer(true, onClose)
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose() } }
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [onClose])
   return (
     <>
       <div className="backdrop" onClick={onClose} />
@@ -153,6 +161,7 @@ function AddPhotosInner({ where, name, frames, lanes, lastAdd, onClose, onAdded,
           <span className="display grow" style={{ fontSize: 19 }}>{pick ? 'Where to look for the missing photo' : <>Add photos to “{name}”</>}</span>
           <button className="btn ghost" onClick={fromLibrary} title="Start from the filters and open folder you have in the Library">Use library filters</button>
           <button className="btn ghost" onClick={() => setCrit(EMPTY)}>Clear</button>
+          <button className="iconbtn addp-x" aria-label="Close" title="Close (Esc)" onClick={onClose}>×</button>
         </div>
         {pick ? <div className="tiny muted">Pick the folders, dates or names it could be in; the photos that match are compared with Miro's picture, the closest first.</div>
           : lastAdd && <div className="tiny muted">Opened with last time's criteria. Adding again brings in only photos that aren't on the board yet.</div>}

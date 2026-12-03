@@ -10,6 +10,7 @@ import { useStore } from '../store'
 import { bumpSeries } from '../seriesops'
 import { Bar } from './DevicesBits'
 import { pace } from '../renderpace'
+import { useBackLayer } from '../back'
 
 type Toast = (m: string) => void
 const ASK = 'lpl-render-ask'
@@ -51,6 +52,7 @@ export function RenderDialog() {
   }, [])
   if (!ask) return null
   const close = () => setAsk(null)
+  useBackLayer(ask != null, close)  // the phone's Back closes it
   const count = n ? (everything ? n.all : n.stale) : 0
   const go = () => {
     setBusy(true)
