@@ -150,7 +150,6 @@ export function GridView() {
                   {p.rating > 0 && <span className="stars">{stars(p.rating)}</span>}
                   {!!p.edited && <span className="dt">dt</span>}
                   <VersionBadge p={p} />
-                  {!!p.hidden && <span className="hidtag">hidden</span>}
                 </button>
                 <span className="name ellipsis">{p.filename}</span>
                 <span className="cap ellipsis">{capFields.map(f => captionValue(p, f)).filter(Boolean).join(' · ')}</span>

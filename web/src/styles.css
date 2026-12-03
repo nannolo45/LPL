@@ -1113,3 +1113,13 @@ section.lane[data-hot="frame"] .lane-h::after { content: "Into this frame"; }
 .mselbar { flex-wrap: nowrap; overflow-x: auto; gap: 8px; scrollbar-width: none; }
 .mselbar > * { flex-shrink: 0; white-space: nowrap; }
 .mselbar > .grow { flex: 1 0 auto; }
+
+/* phone-fixes-8: hidden photos (when shown) are simply greyed out, no word on them (the photo page still says it) */
+.hid img, .mrow.hid .mrow-th img, .sth.hid .box img, .tile.hid .img img { opacity: .35 !important; filter: grayscale(1) !important; }
+/* the tabs overview's mosaic: 3 x 3 square cells filling the card (the folder tiles' 3:2 cells did not apply here) */
+.mtabcard .mosaic { grid-template-rows: repeat(3, minmax(0, 1fr)); }
+.mtabcard .mosaic > span { aspect-ratio: auto; min-height: 0; }
+.mtabcard-more { flex: 0 0 auto; width: 32px; height: 28px; border: 0; border-radius: 6px; background: transparent; color: var(--soft); font-size: 16px; line-height: 1; }
+.mhead-page { flex: 0 0 auto; color: var(--soft); }
+.mhead-tabname { cursor: pointer; }
+.mhead-tab[role=button] { cursor: pointer; }

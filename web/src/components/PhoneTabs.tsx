@@ -126,7 +126,11 @@ export function TabsOverview({ onClose }: { onClose: () => void }) {
                   ? <input autoFocus className="input" style={{ height: 36, fontSize: 14 }} defaultValue={t.title || title} aria-label="Tab name"
                       onBlur={e => { s.renameTab(t.id, e.target.value === title && !t.title ? '' : e.target.value); setEditing(null) }}
                       onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setEditing(null) }} />
-                  : <span className="mtabcard-n ellipsis">{title}</span>}
+                  : <span className="row" style={{ gap: 2, minWidth: 0 }}>
+                      <span className="mtabcard-n ellipsis grow">{title}</span>
+                      {/* rename / duplicate, also by pressing and holding the card */}
+                      <button className="mtabcard-more" aria-label={`Rename or duplicate ${title}`} aria-haspopup="menu" onClick={() => setMenu(menu === t.id ? null : t.id)}>⋯</button>
+                    </span>}
                 <span className="mtabcard-l ellipsis">{line(t)}</span>
                 {tabs.length > 1 && <button className="mtabcard-x" aria-label={`Close ${title}`} onClick={() => close([t.id])}>{IC.close}</button>}
                 {menu === t.id && (
@@ -145,7 +149,7 @@ export function TabsOverview({ onClose }: { onClose: () => void }) {
             <span className="mtabcard-l">Library, all photos</span>
           </button>
         </div>
-        <p className="small muted" style={{ padding: '4px 16px 16px' }}>Press and hold a tab to rename or duplicate it. The same tabs as on the desktop in this browser.</p>
+        <p className="small muted" style={{ padding: '4px 16px 16px' }}>⋯ on a tab (or press and hold it) renames or duplicates it; tapping the tab’s name at the top of a page renames it too. The same tabs as on the desktop in this browser.</p>
       </div>
       {more && <MenuSheet items={[tabs.length > 1 ? ['Close other tabs', () => { void closeOthers() }] : null, ['New tab', () => { s.newTab(); onClose() }]]} onClose={() => setMore(false)} />}
       {askEl}
