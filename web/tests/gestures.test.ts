@@ -8,6 +8,8 @@ test('defaults: the phone double-taps the empty board for a rectangle, a compute
   assert.equal(gestureIn({}, 'board.empty.double', true), 'rect')
   assert.equal(gestureIn({}, 'board.empty.double', false), 'note')
   assert.equal(gestureIn({}, 'library.photo.tap', true), 'open')
+  assert.equal(gestureIn({}, 'board.inside.double', true), 'rect')   // inside a frame too: a rectangle picks its photos
+  assert.equal(gestureIn({}, 'board.inside.long', true), 'rect')
   assert.equal(gestureIn({}, 'unknown.key', true), 'nothing')
 })
 

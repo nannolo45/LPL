@@ -153,6 +153,20 @@ def write_xmps(ids: List[int], version: Optional[int] = None) -> List[str]:
 
 
 # ---------------------------------------------------------------- status / scan
+def build_info() -> Dict[str, str]:
+    """The build (Docker image): git commit and date. From /app/VERSION.json, written into the image when it is built:
+    a container recreated from a newer image can keep the old container's environment, so the variables are only
+    the fallback (a checkout: "dev")."""
+    try:
+        with open(os.environ.get("LPL_VERSION_FILE") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "VERSION.json")) as f:
+            v = json.load(f)
+        if v.get("sha"):
+            return {"sha": str(v["sha"])[:7], "date": str(v.get("date") or "")}
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {"sha": (os.environ.get("LPL_GIT_SHA") or "dev")[:7], "date": os.environ.get("LPL_BUILD_DATE") or ""}
+
+
 @app.get("/api/status")
 def status():
     c = db.conn()
@@ -160,8 +174,7 @@ def status():
     agents = list_agents()
     return {"photos": n, "scan": scanner.status, "agents": agents, "server_time": time.time(),
             "photo_root": str(config.photo_root), "version": app.version, "mode": config.mode,
-            # the build (Docker image): git commit and date, "dev" when run from a checkout
-            "build": {"sha": (os.environ.get("LPL_GIT_SHA") or "dev")[:7], "date": os.environ.get("LPL_BUILD_DATE") or ""},
+            "build": build_info(),
             "nas_url": config.nas_url if config.local else None}
 
 

@@ -30,6 +30,9 @@ COPY server/requirements.txt ./
 RUN pip install --no-cache-dir fastapi uvicorn pillow lxml numpy \
  && (pip install --no-cache-dir rawpy || echo "rawpy unavailable on this platform, using exiftool for previews")
 COPY server/lpl ./lpl
+# the build, also in a file: a NAS app that recreates the container from a new image may keep the old container's
+# environment (LPL_GIT_SHA from the first build), so the server reads this file first
+RUN printf '{"sha": "%s", "date": "%s"}\n' "$GIT_SHA" "$BUILD_DATE" > /app/VERSION.json
 COPY --from=web /web/dist ./web_dist
 VOLUME ["/data"]
 EXPOSE 8080
