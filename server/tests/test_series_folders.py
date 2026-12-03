@@ -851,3 +851,41 @@ def test_filters_for_the_strip_photo_panel(lib):
     q = lambda f: {p["id"] for p in ok(c.post("/api/photos/query", json={"filters": {"folder": FOLDER, **f}, "sort": [], "limit": 100}))["items"]}
     assert q({"not_in_series_folder": fid}) == set(ids) - set(ids[0:4])
     assert q({"no_series": True}) == set(ids) - set(ids[0:5])
+
+
+def test_strip_undo_snapshots(lib):
+    """Undo / Redo in the strip: a snapshot before the edit, restore answers a token for redo (folder and series)."""
+    c, ids = lib
+    fid, s = new_folder(c, uniq("Undo"), {"a": ids[50:53], "b": ids[53:56]})
+    before = lanes(c, fid)
+    tok = ok(c.post("/api/series/%d/snapshot" % s["a"]))["undo"]  # a series in a folder: the folder is kept whole
+    ok(c.post("/api/series-folders/%d/strip/move" % fid, json={"ids": [ids[53]], "series": s["a"], "before": ids[50]}))
+    after = lanes(c, fid)
+    assert after["a"][0] == ids[53] and ids[53] not in after["b"]
+    redo = ok(c.post("/api/snapshots/restore", json={"token": tok}))["redo"]
+    assert lanes(c, fid) == before
+    ok(c.post("/api/snapshots/restore", json={"token": redo}))
+    assert lanes(c, fid) == after
+    assert c.post("/api/snapshots/restore", json={"token": tok}).status_code == 410  # used up
+    # a top-level series: taking a photo out comes back, with its series tag
+    sid = ok(c.post("/api/series", json={"name": uniq("Solo"), "ids": ids[56:59]}))["id"]
+    tok = ok(c.post("/api/series/%d/snapshot" % sid))["undo"]
+    ok(c.post("/api/series/%d/remove" % sid, json={"ids": [ids[57]]}))
+    assert not any(t for t in tags_of(c, ids[57]))
+    ok(c.post("/api/snapshots/restore", json={"token": tok}))
+    q = ok(c.post("/api/photos/query", json={"filters": {"series": sid}, "sort": [{"f": "custom", "d": "asc"}]}))
+    assert [p["id"] for p in q["items"]] == ids[56:59]
+    assert tags_of(c, ids[57])
+
+
+def test_strip_undo_keeps_newer_series(lib):
+    """A series made after the snapshot is not deleted by the strip's undo; the snapshot's photos go back."""
+    c, ids = lib
+    fid, s = new_folder(c, uniq("Keep"), {"a": ids[0:3]})
+    tok = ok(c.post("/api/series-folders/%d/snapshot" % fid))["undo"]
+    ok(c.post("/api/series-folders/%d/strip/move" % fid, json={"ids": [ids[2]], "series": s["a"], "before": ids[0]}))
+    nb = ok(c.post("/api/series", json={"name": "b", "folder_id": fid, "ids": [ids[1], ids[5]]}))["id"]
+    ok(c.post("/api/snapshots/restore", json={"token": tok}))
+    la = lanes(c, fid)
+    assert la["a"] == ids[0:3] and la["b"] == [ids[5]]
+    assert any(t["id"] == nb for t in ok(c.get("/api/series"))["series"])

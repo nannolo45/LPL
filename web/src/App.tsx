@@ -70,6 +70,10 @@ function useShortcuts() {
         return
       }
       if (!['grid', 'list', 'board'].includes(s.view) && s.viewer == null) return
+      if (s.view !== 'board' || s.viewer != null) {  // the library: Undo / Redo of rating, labels, tags, hide (the board has its own)
+        const u = actionFor(e, ['board'])
+        if (u === 'undo' || u === 'redo') { e.preventDefault(); if (u === 'undo') s.libUndo(); else s.libRedo(); return }
+      }
       const a = actionFor(e, ['photos'])
       if (!a) return
       if (s.viewer != null && (a === 'view' || a === 'deselect' || a === 'selectAll')) return  // the large view has its own keys
@@ -149,7 +153,9 @@ function Shell() {
       {s.isMobile ? <MobileApp /> : <Desktop />}
       {s.fullscreen && <FullscreenPhoto key={s.fullscreen.list[s.fullscreen.index]?.id} />}
       {s.devicePick && <DevicePicker />}
-      {s.toastMsg && <div className="toast" role="status">{s.toastMsg}</div>}
+      {s.toastMsg && (s.toastAct
+        ? <div className="toast row toast-act" role="status"><span className="grow">{s.toastMsg}</span><button className="btn ghost tiny msnack-undo" onClick={() => { const a = s.toastAct; s.toast(''); a?.run() }}>{s.toastAct.label}</button></div>
+        : <div className="toast" role="status">{s.toastMsg}</div>)}
     </>
   )
 }

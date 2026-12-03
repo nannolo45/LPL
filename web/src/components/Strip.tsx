@@ -9,7 +9,8 @@ import { buildTree, dropBefore, folderSubtree, movedLanes, num2, numAtSlot, renu
 import { bumpSeries, MenuButton, MenuItem, SeriesOps, seriesRev, useSeriesRev } from '../seriesops'
 import { useBackLayer } from '../back'
 import { selectionIds } from '../devices'
-import { EditOnPhone } from './PhoneEdit'
+import { EditOnDevice } from './DeviceSheet'
+import { UndoBar } from './UndoBar'
 import { FolderIcon } from './SeriesTree'
 import { VersionBadge } from './Versions'
 import { byDay, tray, useTray } from '../tray'
@@ -160,6 +161,8 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     api.tstrip(target).then(r => { if (id === req.current) setData(r) }).catch(e => { if (!/not found/.test(e.message)) s.toast(e.message) })  // not found: it was just deleted, the view is about to change
   }, [target.kind, target.id])
   useEffect(() => { setData(null); load() }, [load])
+  // the phone: a series' strip opens with nothing picked (a selection carried in from "Add to series" opened the bar)
+  useEffect(() => { if (phone) s.setSel([]) }, [target.kind, target.id])
   // something changed elsewhere: load again (not for a change this strip made itself: it has the answer already)
   const ownRev = useRef(0)
   const told = () => { ownRev.current = seriesRev() + 1; bumpSeries() }  // the board, if it is there, loads again when it is shown
@@ -233,13 +236,42 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     if (e.ctrlKey || e.metaKey) s.setSel(st.sel.includes(id) ? st.sel.filter(x => x !== id) : [...st.sel, id])
     else s.setSel([id])
   }
+  // ---- Undo / Redo: before each edit the server keeps a snapshot of the strip (series, order, frames); Undo puts
+  // it back and answers a snapshot of what was there, which Redo puts back in turn
+  const undoS = useRef<number[]>([]), redoS = useRef<number[]>([])
+  const [, setHist] = useState(0)
+  useEffect(() => { undoS.current = []; redoS.current = []; setHist(h => h + 1) }, [target.kind, target.id])
+  const snapshot = async () => {
+    try {
+      const t = (await api.tsnapshot(target)).undo
+      undoS.current.push(t); if (undoS.current.length > 30) undoS.current.shift()
+      redoS.current = []; setHist(h => h + 1)
+    } catch { /* an older server: the edit goes ahead without undo */ }
+  }
+  const histChain = useRef<Promise<void>>(Promise.resolve())
+  const stripStep = (dir: 'undo' | 'redo') => {
+    histChain.current = histChain.current.then(async () => {
+      const from = dir === 'undo' ? undoS : redoS, to = dir === 'undo' ? redoS : undoS
+      const t = from.current.pop()
+      if (t == null) { s.toast(`Nothing to ${dir}`); return }
+      setHist(h => h + 1)
+      try {
+        const r = await api.snapshotRestore(t)
+        to.current.push(r.redo); setHist(h => h + 1)
+        s.toast(dir === 'undo' ? 'Undone' : 'Redone')
+      } catch (e: any) { s.toast(e.message) }
+      s.reloadSeries(); s.reloadTags(); load(); told()
+    })
+  }
   const apply = async (ids: number[], laneKey: string, before: number | null) => {
     const st = state.current
     const lane = st.lanes.find(l => l.key === laneKey)
     if (!lane || !data) return
     const id = ++req.current
     setData({ ...data, lanes: renumber(movedLanes(st.lanes, ids, laneKey, before), isFolder) })  // at once; the server's answer follows
+    if (phone) s.setSel([])  // dropped: the selection bar goes away
     try {
+      await snapshot()
       const r = await api.tstripMove(target, ids, lane, before)
       if (id === req.current) setData(r)
       told()
@@ -255,8 +287,9 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
       if (sid != null) groups.set(sid, [...(groups.get(sid) || []), id])
     }
     try {
+      await snapshot()
       for (const [sid, ids] of groups) await api.seriesRemove(sid, ids)
-      s.toast(`${st.selHere.length} photo${st.selHere.length > 1 ? 's' : ''} taken out of ${groups.size > 1 ? 'their series' : 'the series'} (files untouched)`)
+      s.toast(`${st.selHere.length} photo${st.selHere.length > 1 ? 's' : ''} taken out of ${groups.size > 1 ? 'their series' : 'the series'} (files untouched)`, undoS.current.length ? { label: 'Undo', run: () => stripStep('undo') } : undefined)
       s.setSel(st.sel.filter(id => !st.selHere.includes(id)))
       s.reloadSeries(); s.reloadTags(); load(); told()
     } catch (e: any) { s.toast(e.message) }
@@ -288,6 +321,8 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
       }
       else if (a === 'hide') { e.preventDefault(); toggleHidden() }
       else if (a === 'boardDelete' && st.selHere.length) { e.preventDefault(); removeSel() }
+      else if (a === 'undo') { e.preventDefault(); stripStep('undo') }
+      else if (a === 'redo') { e.preventDefault(); stripStep('redo') }
     }
     window.addEventListener('keydown', down)
     return () => window.removeEventListener('keydown', down)
@@ -467,7 +502,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
       if (key[0] === 'f' && folderSubtree(s.seriesFolders, id).has(parent)) return  // (not into itself)
       if (key[0] === 's' && d.drop.into == null && ownParent === parent && d.drop.slot === own + 1) return  // dropped where it is
       const bs = before && before[0] === 's' ? +before.slice(1) : null, bf = before && before[0] === 'f' ? +before.slice(1) : null
-      const p = key[0] === 'f' ? api.folderMove(id, parent, bs, bf) : api.seriesMove(id, parent, bs, bf)
+      const p = snapshot().then(() => key[0] === 'f' ? api.folderMove(id, parent, bs, bf) : api.seriesMove(id, parent, bs, bf))
       p.then(() => { s.reloadSeries(); if (ownParent !== parent) s.reloadTags(); load(); told() }).catch(e => { s.toast(e.message); load() })
       return
     }
@@ -482,11 +517,11 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
         const next = order.find((l, j) => j > at && l.frame && !l.maybe)
         const id = ++req.current
         setData({ ...data, lanes: renumber(order, false) })
-        api.seriesLanes(target.id, d.from, next ? next.key : null).then(r => { if (id === req.current) setData(r); told() }).catch(e => { s.toast(e.message); load() })
+        snapshot().then(() => api.seriesLanes(target.id, d.from, next ? next.key : null)).then(r => { if (id === req.current) setData(r); told() }).catch(e => { s.toast(e.message); load() })
         return
       }
       setData({ ...data, lanes: order })
-      api.seriesOrder(folder.id, order.map(l => l.series!.id)).then(() => { s.reloadSeries(); load(); told() }).catch(e => { s.toast(e.message); load() })
+      snapshot().then(() => api.seriesOrder(folder.id, order.map(l => l.series!.id))).then(() => { s.reloadSeries(); load(); told() }).catch(e => { s.toast(e.message); load() })
       return
     }
     const shown = (st.shownOf.get(d.drop.lane) || []).map(p => p.id)
@@ -504,8 +539,10 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     const before = slot == null ? null : dropBefore(shown, ids, slot, false).before
     const id = ++req.current
     try {
+      await snapshot()
       const r = await api.tstripMove(target, ids, lane, before)
       if (id === req.current) setData(r)
+      if (phone) s.setSel([])
       told(); s.reloadSeries(); s.reloadTags()
       onAdded?.(ids)
       s.toast(`${ids.length} photo${ids.length > 1 ? 's' : ''} added to ${lane.label}`)
@@ -830,14 +867,20 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
         </div>
       )}
       {selHere.length > 0 && !lifted && (
-        <div className="strip-sel">
+        <div className="strip-sel" role="toolbar" aria-label="Selected photos">
+          {phone && <button className="strip-sel-x" aria-label="Clear the selection" onClick={() => s.setSel(s.sel.filter(id => !byId.has(id)))}>×</button>}
           <span className="small soft">{selHere.length} photo{selHere.length > 1 ? 's' : ''}</span>
-          <button className="btn" title="Full screen (or double-tap / double-click a photo)" onClick={() => openFull(selectionIds(all.map(p => p.id), selHere)[0])}>View full screen</button>
-          <button className="btn" onClick={() => s.editInDarktable(selectionIds(all.map(p => p.id), selHere))}>Edit in darktable</button>
-          {phone && (() => { const ids = selectionIds(all.map(p => p.id), selHere); return <EditOnPhone ids={ids} start={ids[0]} series={isFolder ? null : target.id} title={name} className="btn" /> })()}
+          <button className="btn" title="Full screen (or double-tap / double-click a photo)" onClick={() => openFull(selectionIds(all.map(p => p.id), selHere)[0])}>{phone ? 'Full screen' : 'View full screen'}</button>
+          {phone && !s.isLocal
+            // the phone: one "Edit in darktable", the device picker first (this phone's app is one of the devices)
+            ? (() => { const ids = selectionIds(all.map(p => p.id), selHere); return <EditOnDevice ids={ids} start={ids[0]} series={isFolder ? null : target.id} title={name} className="btn" label="Edit in darktable" /> })()
+            : <button className="btn" onClick={() => s.editInDarktable(selectionIds(all.map(p => p.id), selHere))}>Edit in darktable</button>}
           <button className="btn" title={`Hide from the library, the board and the strip (${keysOf('hide')[0] || 'no key'})`} onClick={toggleHidden}>{selHere.every(id => byId.get(id)?.hidden) ? 'Unhide' : 'Hide'}</button>
           <button className="btn" title={`Take out of ${where}; the files stay (${keysOf('boardDelete').join(', ') || 'no key'})`} onClick={removeSel}>Remove from series</button>
         </div>
+      )}
+      {phone && !selHere.length && !lifted && !s.toastMsg && (undoS.current.length > 0 || redoS.current.length > 0) && (
+        <UndoBar className="strip-undo" canUndo={undoS.current.length > 0} canRedo={redoS.current.length > 0} onUndo={() => stripStep('undo')} onRedo={() => stripStep('redo')} />
       )}
       {trayOn && !lifted && (
         <div className="strip-tray" role="region" aria-label="Tray">

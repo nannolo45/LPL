@@ -3,6 +3,11 @@ import { Agent, api, Filters, Photo, SeriesFolder, SeriesInfo, SortLevel, Tag } 
 import { keysOf } from './shortcuts'
 import { agentLabel, needsDeviceChoice } from './devices'
 import { closeTabsIn, reopenTabsIn, type ClosedTabs } from './phonetabs'
+import { metaWhat, undoMetaCalls } from './metaundo'
+
+export interface ToastAct { label: string; run: () => void }
+/** One step of the library's history: undo puts the photos back as they were, redo does the change again. */
+interface LibStep { what: string; undo: () => Promise<void>; redo: () => Promise<void> }
 
 export type View = 'grid' | 'list' | 'folders' | 'timeline' | 'board' | 'work' | 'send'
 export type Gran = 'day' | 'month' | 'year'
@@ -71,7 +76,10 @@ export interface Store {
   /** "Edit in darktable" with several devices: the photos waiting for the user to pick a device, and sending them to one. */
   devicePick: number[] | null; closeDevicePick: () => void
   editOn: (ids: number[], agentId: string, version?: number) => Promise<void>
-  toast: (m: string) => void; toastMsg: string
+  /** act: a button in the toast (e.g. Undo); the toast then stays a little longer */
+  toast: (m: string, act?: ToastAct) => void; toastMsg: string; toastAct: ToastAct | null
+  /** Undo / Redo of rating, colour labels, tags and hide in the library (Strip and the board have their own) */
+  libUndo: () => void; libRedo: () => void; libCanUndo: boolean; libCanRedo: boolean
   viewer: number | null; setViewer: (id: number | null) => void
   boardSeries: number | null; setBoardSeries: (id: number | null) => void
   /** Open the Library on a photo's folder, scrolled to it and selected. */
@@ -145,10 +153,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem('lpl.v1', JSON.stringify({ view, sort, group, gran, filters, thumb }))
   }, [view, sort, group, gran, filters, thumb])
 
-  const toast = useCallback((m: string) => {
-    setToastMsg(m)
+  const [toastAct, setToastAct] = useState<ToastAct | null>(null)
+  const toast = useCallback((m: string, act?: ToastAct) => {
+    setToastMsg(m); setToastAct(act || null)
     window.clearTimeout(toastTimer.current)
-    toastTimer.current = window.setTimeout(() => setToastMsg(''), 3200)
+    toastTimer.current = window.setTimeout(() => { setToastMsg(''); setToastAct(null) }, act ? 6000 : 3200)
   }, [])
 
   const reload = useCallback(() => {
@@ -244,16 +253,49 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     api.ids(sort, filters, seed).then(r => setSel(r.ids)).catch(() => {})
   }, [sort, filters, seed])
 
+  // ---- the library's Undo / Redo (rating, labels, tags, hide): the values before each change are remembered here
+  const itemsRef = useRef(items); itemsRef.current = items
+  const cacheRef = useRef(cache); cacheRef.current = cache
+  const photoOf = (id: number) => cacheRef.current.get(id) || itemsRef.current.find(p => p.id === id)
+  const libHist = useRef<{ undo: LibStep[]; redo: LibStep[] }>({ undo: [], redo: [] })
+  const [libRev, setLibRev] = useState(0)
+  const libChain = useRef<Promise<void>>(Promise.resolve())
+  const libRecord = (st: LibStep) => {
+    const h = libHist.current
+    h.undo.push(st); if (h.undo.length > 50) h.undo.shift()
+    h.redo = []; setLibRev(r => r + 1)
+  }
+  const libStep = (dir: 'undo' | 'redo') => {
+    libChain.current = libChain.current.then(async () => {
+      const h = libHist.current, st = (dir === 'undo' ? h.undo : h.redo).pop()
+      if (!st) { toast(`Nothing to ${dir}`); return }
+      ;(dir === 'undo' ? h.redo : h.undo).push(st); setLibRev(r => r + 1)
+      try { await st[dir](); toast(`${dir === 'undo' ? 'Undone' : 'Redone'}: ${st.what.toLowerCase()}`) } catch (e: any) { toast(e.message || String(e)) }
+    })
+  }
+  const metaRaw = useRef<(body: Record<string, unknown>, ids: number[]) => Promise<void>>()
   const meta = useCallback(async (body: Record<string, unknown>, ids?: number[]) => {
     const target = ids || sel
     if (!target.length) return
+    const before = target.map(photoOf).filter((p): p is Photo => !!p).map(p => ({ id: p.id, rating: p.rating, labels: p.labels || [], tags: p.tags || [] }))
+    const back = undoMetaCalls(before, body)
     try {
+      await metaRaw.current!(body, target)
+      if (back.length && !('title' in body) && !('description' in body)) {
+        const what = metaWhat(body)
+        libRecord({ what, undo: async () => { for (const c of back) await metaRaw.current!(c.body, c.ids) }, redo: () => metaRaw.current!(body, target) })
+        toast(`${what}${target.length > 1 ? ` on ${target.length} photos` : ''}`, { label: 'Undo', run: () => libStep('undo') })
+      }
+    } catch (e: any) { toast(e.message || String(e)) }
+  }, [sel, toast])
+  metaRaw.current = async (body: Record<string, unknown>, target: number[]) => {
+    {
       const r = await api.meta({ ids: target, ...body })
       mergePhotos(r.items)
       if (r.errors.length) toast(`Saved, but ${r.errors.length} XMP file(s) could not be written: ${r.errors[0]}`)
       if ('attach' in body || 'detach' in body) reloadTags()
-    } catch (e: any) { toast(e.message || String(e)) }
-  }, [sel, mergePhotos, toast, reloadTags])
+    }
+  }
 
   const editInDarktable = useCallback(async (ids: number[], version?: number) => {
     if (!ids.length) return
@@ -375,16 +417,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const moveTab = (id: string, to: number) => setTabs(ts => { const n = ts.filter(t => t.id !== id); const t = ts.find(x => x.id === id)!; n.splice(Math.max(0, Math.min(to, n.length)), 0, t); return n })
   useEffect(() => { const t = tabs.find(x => x.id === activeTab); if (t) applyTab(t.st) }, [])  // reopen where you were
 
+  const hideRaw = async (ids: number[], hidden: boolean) => {
+    const r = await api.hide(ids, hidden)
+    setFacets(f => ({ ...f, hidden_photos: r.hidden_photos }))
+    setCache(prev => { const n = new Map(prev); ids.forEach(id => { const p = n.get(id) || itemsRef.current.find(x => x.id === id); if (p) n.set(id, { ...p, hidden: hidden ? 1 : 0 }) }); return n })
+    reload()
+  }
   const hidePhotos = async (ids: number[], hidden: boolean) => {
     if (!ids.length) return
+    // only the photos that change are put back by Undo (unknown ones: as if they changed)
+    const changed = ids.filter(id => { const p = photoOf(id); return !p || !!p.hidden !== hidden })
     try {
-      const r = await api.hide(ids, hidden)
-      setFacets(f => ({ ...f, hidden_photos: r.hidden_photos }))
-      setCache(prev => { const n = new Map(prev); ids.forEach(id => { const p = n.get(id) || items.find(x => x.id === id); if (p) n.set(id, { ...p, hidden: hidden ? 1 : 0 }) }); return n })
+      await hideRaw(ids, hidden)
+      const undo: ToastAct = { label: 'Undo', run: () => libStep('undo') }
+      if (changed.length) libRecord({ what: hidden ? 'Hidden' : 'Shown again', undo: () => hideRaw(changed, !hidden), redo: () => hideRaw(changed, hidden) })
       const k = keysOf('hide')[0]
-      if (hidden) toast(`${ids.length} photo${ids.length > 1 ? 's' : ''} hidden${filters.show_hidden ? '' : ' from the library'}. ${k ? k + ' again brings them back; ' : ''}${view === 'board' ? '“show hidden” next to the board name' : '“Show hidden” in Filters'} shows them.`)
-      else toast(`${ids.length} photo${ids.length > 1 ? 's' : ''} shown again`)
-      reload()
+      if (hidden) toast(`${ids.length} photo${ids.length > 1 ? 's' : ''} hidden${filters.show_hidden ? '' : ' from the library'}. ${k ? k + ' again brings them back; ' : ''}${view === 'board' ? '“show hidden” next to the board name' : '“Show hidden” in Filters'} shows them.`, changed.length ? undo : undefined)
+      else toast(`${ids.length} photo${ids.length > 1 ? 's' : ''} shown again`, changed.length ? undo : undefined)
     } catch (e: any) { toast(e.message || String(e)) }
   }
 
@@ -392,7 +441,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     isMobile, showPhotos, tabs, activeTab, switchTab, newTab, closeTab, closeTabs, reopenTabs, renameTab, moveTab, liveTab, view, setView, sort, setSort, group, setGroup, gran, setGran, filters, patchFilters, clearFilters,
     thumb, setThumb, seed, reshuffle: () => setSeed(s => s + 1), items, total, loading, loadMore, reload, itemsKey,
     sel, setSel, clickSelect, selPhotos, selectAll, mergePhotos, meta, tags, reloadTags, facets, hidePhotos, series, reloadSeries, seriesFolders,
-    agents, status, isLocal: status?.mode === 'local', sendIds, setSendIds, editInDarktable, devicePick, closeDevicePick: () => setDevicePick(null), editOn, toast, toastMsg, viewer, setViewer, boardSeries, setBoardSeries,
+    agents, status, isLocal: status?.mode === 'local', sendIds, setSendIds, editInDarktable, devicePick, closeDevicePick: () => setDevicePick(null), editOn, toast, toastMsg, toastAct,
+    libUndo: () => libStep('undo'), libRedo: () => libStep('redo'), libCanUndo: libRev >= 0 && libHist.current.undo.length > 0, libCanRedo: libHist.current.redo.length > 0, viewer, setViewer, boardSeries, setBoardSeries,
     reveal, revealId, clearReveal: () => setRevealId(null), fullscreen, setFullscreen,
   }
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>

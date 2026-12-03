@@ -651,7 +651,8 @@ def _put(c, table: str, rows: list) -> None:
 def link_snapshot(c, kind: str, tid: int) -> int:
     """kind "s" (a top-level series) or "f" (a folder). Returns the token for restore."""
     if kind == "s":
-        snap = {"kind": "s", "id": tid, "linked": api._series(tid)["linked"], "items": _rows(c, "SELECT * FROM series_items WHERE series_id=?", (tid,))}
+        snap = {"kind": "s", "id": tid, "linked": api._series(tid)["linked"], "items": _rows(c, "SELECT * FROM series_items WHERE series_id=?", (tid,)),
+                "sframes": _rows(c, "SELECT * FROM series_frames WHERE series_id=?", (tid,))}
     else:
         sids = [x["id"] for x in series_under(c, tid)]
         q = ",".join("?" * len(sids))
@@ -670,9 +671,10 @@ def link_snapshot(c, kind: str, tid: int) -> int:
     return _snap_seq[0]
 
 
-def link_restore(c, kind: str, tid: int, token: int) -> tuple:
+def link_restore(c, kind: str, tid: int, token: int, keep_new: bool = False) -> tuple:
     """Put back what link_snapshot kept (caller holds the lock and commits); returns the tag changes and the tags
-    of series that are gone (to be dropped once nobody carries them)."""
+    of series that are gone (to be dropped once nobody carries them). keep_new (the strip's undo): series made
+    since the snapshot stay, with the photos the snapshot does not place elsewhere."""
     snap = _snaps.get(token)
     if not snap or snap["kind"] != kind or snap["id"] != tid:
         raise HTTPException(410, "this can not be undone any more (the server was restarted or newer changes came in)")
@@ -681,13 +683,16 @@ def link_restore(c, kind: str, tid: int, token: int) -> tuple:
     if kind == "s":
         c.execute("DELETE FROM series_items WHERE series_id=?", (tid,))
         _put(c, "series_items", snap["items"])
+        if "sframes" in snap:  # a strip edit may have re-flowed (grown) a frame
+            c.execute("DELETE FROM series_frames WHERE series_id=?", (tid,))
+            _put(c, "series_frames", snap["sframes"])
         c.execute("UPDATE series SET linked=? WHERE id=?", (snap["linked"], tid))
     else:
         now = series_under(c, tid)
         tags = {x["id"]: tag_of(x) for x in now}
         cur_mem = {r["photo_id"]: r["series_id"] for r in c.execute("SELECT photo_id, series_id FROM series_items WHERE series_id IN (%s)" % (",".join(str(x["id"]) for x in now) or "0"))}
         for x in now:
-            if x["id"] not in snap["sids"]:  # made from a free frame by the relink: gone again
+            if x["id"] not in snap["sids"] and not keep_new:  # made from a free frame by the relink: gone again
                 for t in ("series_items", "series_frames", "series_shapes"):
                     c.execute("DELETE FROM %s WHERE series_id=?" % t, (x["id"],))
                 c.execute("DELETE FROM settings WHERE key=?", (api._add_criteria_key(x["id"]),))
@@ -697,6 +702,15 @@ def link_restore(c, kind: str, tid: int, token: int) -> tuple:
         c.execute("DELETE FROM series_frames WHERE series_id IN (%s)" % keep)
         _put(c, "series_items", snap["items"])
         _put(c, "series_frames", snap["sframes"])
+        was = {r["photo_id"]: r["series_id"] for r in snap["items"]}
+        if keep_new:  # a photo stands in one series of a folder: the snapshot's place wins
+            for x in now:
+                if x["id"] not in snap["sids"]:
+                    for pid in [r["photo_id"] for r in c.execute("SELECT photo_id FROM series_items WHERE series_id=?", (x["id"],))]:
+                        if pid in was:
+                            c.execute("DELETE FROM series_items WHERE series_id=? AND photo_id=?", (x["id"], pid))
+                        else:
+                            was[pid] = x["id"]
         for t in ("folder_frames", "folder_items", "folder_shapes"):
             c.execute("DELETE FROM %s WHERE folder_id=?" % t, (tid,))
         _put(c, "folder_frames", snap["frames"])
@@ -705,15 +719,14 @@ def link_restore(c, kind: str, tid: int, token: int) -> tuple:
         c.execute("UPDATE series_folders SET linked=? WHERE id=?", (snap["linked"], tid))
         had = {f["id"] for f in snap["folders"]}
         for i in folder_ids(c, tid):  # subfolders the relink made from group frames: gone again
-            if i not in had:
+            if i not in had and not keep_new:
                 c.execute("DELETE FROM series_folders WHERE id=?", (i,))
         for f in snap["folders"]:
             c.execute("UPDATE series_folders SET parent_id=?, pos=?, name=?, color=? WHERE id=?", (f["parent_id"], f["pos"], f["name"], f["color"], f["id"]))
         for sid, folder_id, pos, name in snap["places"]:
             c.execute("UPDATE series SET folder_id=?, pos=? WHERE id=?", (folder_id, pos, sid))
-        was = {r["photo_id"]: r["series_id"] for r in snap["items"]}
         moves = [(pid, tags.get(cur_mem.get(pid)), tags.get(was.get(pid))) for pid in set(cur_mem) | set(was) if cur_mem.get(pid) != was.get(pid)]
-        orphans = [tags[x["id"]] for x in now if x["id"] not in snap["sids"]]
+        orphans = [] if keep_new else [tags[x["id"]] for x in now if x["id"] not in snap["sids"]]
     del _snaps[token]
     return moves, orphans
 
@@ -2302,13 +2315,13 @@ def series_link(sid: int, body: Dict[str, Any] = Body(...)):
     return {"linked": want, **({"undo": undo} if want and mode == "board" else {})}
 
 
-def _restore(kind: str, tid: int, body: Dict[str, Any]) -> dict:
+def _restore(kind: str, tid: int, body: Dict[str, Any], keep_new: bool = False) -> dict:
     with db.write_lock:
         c = db.conn()
         if kind == "f":
             tid = root_of(c, tid)
         before = tags_before(c, tid) if kind == "f" else {}
-        moves, orphans = link_restore(c, kind, tid, int(body.get("token") or 0))
+        moves, orphans = link_restore(c, kind, tid, int(body.get("token") or 0), keep_new)
         c.commit()
     retag(moves)
     retag_changed(before)
@@ -2331,6 +2344,57 @@ def series_link_restore(sid: int, body: Dict[str, Any] = Body(...)):
 def folder_link_restore(fid: int, body: Dict[str, Any] = Body(...)):
     folder_row(fid)
     return _restore("f", fid, body)
+
+
+# ---------------------------------------------------------------- undo in the strip
+# Before each strip edit (reorder, a move to another lane, taking photos out, a lane moved) the browser asks for a
+# snapshot of what the strip can change, with the same snapshots as the undo of "Take the order from the board"; Undo
+# takes one before putting the old one back, so Redo is the same call the other way. A series inside a folder is
+# kept whole with its top-level folder (its strip moves photos between the folder's series).
+def _snap_of(c, kind: str, tid: int) -> int:
+    if kind == "s":
+        fid = api._series(tid)["folder_id"]
+        if fid:
+            return link_snapshot(c, "f", root_of(c, fid))
+        return link_snapshot(c, "s", tid)
+    return link_snapshot(c, "f", root_of(c, tid))
+
+
+@router.post("/api/series/{sid}/snapshot")
+def series_snapshot(sid: int):
+    api._series(sid)
+    with db.write_lock:
+        return {"undo": _snap_of(db.conn(), "s", sid)}
+
+
+@router.post("/api/series-folders/{fid}/snapshot")
+def folder_snapshot(fid: int):
+    folder_row(fid)
+    with db.write_lock:
+        return {"undo": _snap_of(db.conn(), "f", fid)}
+
+
+@router.post("/api/snapshots/restore")
+def snapshot_restore(body: Dict[str, Any] = Body(...)):
+    """Put a strip snapshot back (token from …/snapshot); answers a new token that brings back what was there (redo)."""
+    token = int(body.get("token") or 0)
+    snap = _snaps.get(token)
+    if not snap:
+        raise HTTPException(410, "this can not be undone any more (the server was restarted or newer changes came in)")
+    kind, tid = snap["kind"], snap["id"]
+    with db.write_lock:
+        c = db.conn()
+        again = link_snapshot(c, kind, tid)
+        had = {r["photo_id"] for r in c.execute("SELECT photo_id FROM series_items WHERE series_id=?", (tid,))} if kind == "s" else set()
+    _restore(kind, tid, {"token": token}, keep_new=True)
+    if kind == "s" and config.write_series_tags:  # a top-level series: its tag follows who is in it again
+        now = {r["photo_id"] for r in db.conn().execute("SELECT photo_id FROM series_items WHERE series_id=?", (tid,))}
+        tag = tag_of(api._series(tid))
+        if now - had:
+            api.set_meta({"ids": sorted(now - had), "attach": [tag]})
+        if had - now:
+            api.set_meta({"ids": sorted(had - now), "detach": [tag]})
+    return {"ok": True, "redo": again}
 
 
 # ---------------------------------------------------------------- Send to NAS (see transfer.py and /api/import/index)

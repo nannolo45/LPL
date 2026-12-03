@@ -24,8 +24,11 @@ const folderScroll = new Map<string, number>()
 
 /** tiles: the phone's tiles per row and whether a tile shows its photo count and dates (Settings › Layout & views
  *  › Folders); the desktop leaves it out and is unchanged. */
-export function FoldersView({ tiles: tl }: { tiles?: { perRow: number; info: boolean } } = {}) {
+/** find: the phone's search field (in the Folders header); the desktop has its own box in the toolbar */
+export function FoldersView({ tiles: tl, find }: { tiles?: { perRow: number; info: boolean }; find?: string } = {}) {
   const s = useStore()
+  const [ownFind, setOwnFind] = useState('')
+  const q = (find ?? ownFind).trim().toLowerCase()  // a search: folders by name, here and in all subfolders below
   const [all, setAll] = useState<Folder[]>(() => readCached()?.folders || [])
   const [excluded, setExcluded] = useState<string[]>(() => readCached()?.excluded || [])
   const [pendingPreviews, setPendingPreviews] = useState(0)
@@ -88,7 +91,9 @@ export function FoldersView({ tiles: tl }: { tiles?: { perRow: number; info: boo
 
   const here = all.find(f => f.path === cur)
   const children = useMemo(() => {
-    const kids = all.filter(f => f.path !== '' && parentOf(f.path) === cur && (showHidden || !f.hidden))
+    const kids = all.filter(f => f.path !== '' && (showHidden || !f.hidden) && (q
+      ? (cur === '' || f.path.startsWith(cur + '/')) && (f.path.split('/').pop() || '').toLowerCase().includes(q)
+      : parentOf(f.path) === cur))
     const name = (f: Folder) => f.path.split('/').pop() || ''
     return kids.sort((a, b) => {
       switch (mode) {
@@ -101,7 +106,7 @@ export function FoldersView({ tiles: tl }: { tiles?: { perRow: number; info: boo
       const pa = a.pos ?? 1e9, pb = b.pos ?? 1e9
       return pa - pb || name(a).localeCompare(name(b), undefined, { numeric: true })
     })
-  }, [all, cur, mode, showHidden])
+  }, [all, cur, mode, showHidden, q])
   const hiddenHere = all.filter(f => f.hidden && parentOf(f.path) === cur).length
 
   const crumbs = cur ? cur.split('/') : []
@@ -158,6 +163,7 @@ export function FoldersView({ tiles: tl }: { tiles?: { perRow: number; info: boo
           </span>
         ))}
         <div className="grow" />
+        {!s.isMobile && <input className="input" type="search" placeholder="Find a folder" aria-label="Find a folder by name" value={ownFind} onChange={e => setOwnFind(e.target.value)} style={{ width: 170 }} />}
         {here && here.direct > 0 && <button className="btn" onClick={() => open(cur)}>Show {here.direct} photos here</button>}
         {cur && <button className="btn" onClick={() => open(cur)}>Show all {here?.count ?? ''} incl. subfolders</button>}
         {(hiddenHere > 0 || showHidden) && (
@@ -197,8 +203,8 @@ export function FoldersView({ tiles: tl }: { tiles?: { perRow: number; info: boo
               onDragOver={e => { e.preventDefault(); setOver(f.path) }} onDragLeave={() => setOver(null)}
               onDrop={e => { e.preventDefault(); setOver(null); drop(f.path); setDrag(null) }}
               onClick={e => { e.stopPropagation(); clickTile(e, f, hasKids) }} onDoubleClick={() => { if (!picking) openTile(f, hasKids) }}>
-              <div className="mosaic">
-                {[0, 1, 2, 3].map(i => <span key={i}>{f.covers[i] && !f.covers[i].pending && <RetryImg src={coverUrl(f.covers[i])} />}</span>)}
+              <div className={'mosaic c' + Math.max(1, Math.min(4, f.covers.length))}>
+                {Array.from({ length: Math.max(1, Math.min(4, f.covers.length)) }, (_, i) => <span key={i}>{f.covers[i] && !f.covers[i].pending && <RetryImg src={coverUrl(f.covers[i])} />}</span>)}
               </div>
               <div className="col" style={{ gap: 2, position: 'relative' }}>
                 <div className="row" style={{ gap: 4 }}>
@@ -214,6 +220,7 @@ export function FoldersView({ tiles: tl }: { tiles?: { perRow: number; info: boo
                     <button onClick={() => { setMenu(null); exclude(f.path, true) }}>Leave out of the library…</button>
                   </div>
                 )}
+                {q && parentOf(f.path) !== cur && <span className="tiny muted ellipsis" title={f.path}>in {(parentOf(f.path) || "").slice(cur ? cur.length + 1 : 0)}</span>}
                 {(!tl || tl.info) && <span className="small muted ftile-info">{f.count} photos · {f.edited} edited{hasKids ? ' · has subfolders' : ''}</span>}
                 {(!tl || tl.info) && <span className="tiny muted ftile-info">{range(f)}</span>}
               </div>
@@ -221,7 +228,7 @@ export function FoldersView({ tiles: tl }: { tiles?: { perRow: number; info: boo
           )
         })}
       </div>
-      {!children.length && <div className="muted" style={{ padding: 30 }}>No subfolders here.</div>}
+      {!children.length && <div className="muted" style={{ padding: 30 }}>{q ? `No folder named like “${q}” here.` : 'No subfolders here.'}</div>}
       {!s.isMobile && <div className="small muted" style={{ marginTop: 14 }}>Click a folder to select it, double-click to open it. Ctrl-click adds folders, Shift-click picks a range; then “Show their photos” shows them together. Drag tiles to put them in your own order. ⋯ on a tile hides it or leaves it out of the library.{pendingPreviews > 0 ? ` Making previews: ${pendingPreviews.toLocaleString()} to go (what you look at goes first).` : ''}</div>}
       {showExcluded && (
         <>

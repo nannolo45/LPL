@@ -50,7 +50,7 @@ export const clampTiles = (n: unknown, o: Orient): number => {
   return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : (o === 'up' ? 2 : 4)
 }
 /** The board's photo size on the phone is the zoom it opens at (percent; 100 = the desktop's size). */
-export const BOARD_ZOOM = [20, 200] as const
+export const BOARD_ZOOM = [5, 200] as const  // the board zooms out to 5% (src/boardgeom.ts MIN_ZOOM)
 export const BOARD_SIZES: [string, number][] = [['Small', 30], ['Medium', 50], ['Large', 80]]
 export const clampZoom = (n: unknown): number => {
   const v = Math.round(Number(n))

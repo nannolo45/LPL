@@ -139,7 +139,7 @@ function BoardSettings({ phone, inLayout = false }: { phone: boolean; inLayout?:
       {!inLayout && <div className="setrow">
         <div className="col" style={{ gap: 2 }}><span className="small">Zoom a board opens at</span><span className="tiny muted">{phone ? 'On the phone.' : 'On computers and tablets; the phone has its own.'}</span></div>
         <div className="row" style={{ gap: 8 }}>
-          <input type="range" min={20} max={200} step={10} value={phone ? st.boardZoomPhone : st.boardZoom} style={{ accentColor: '#E8A33D', width: 140 }} aria-label="Opening zoom"
+          <input type="range" min={10} max={200} step={10} value={phone ? st.boardZoomPhone : st.boardZoom} style={{ accentColor: '#E8A33D', width: 140 }} aria-label="Opening zoom"
             onChange={e => setSetting(phone ? 'boardZoomPhone' : 'boardZoom', +e.target.value)} />
           <span className="small" style={{ width: 40 }}>{phone ? st.boardZoomPhone : st.boardZoom}%</span>
         </div>

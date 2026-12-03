@@ -163,7 +163,7 @@ test('board on the phone: photo size is the opening zoom, kept per tab; marks on
   assert.deepEqual(cleanLayoutSettings({ board: { name: true, stars: 'yes' } }).board, { name: true, stars: false, labels: false })
   assert.equal(boardSize(30), 'Small'); assert.equal(boardSize(50), 'Medium'); assert.equal(boardSize(80), 'Large')
   assert.equal(boardSize(20), 'Small'); assert.equal(boardSize(60), 'Medium'); assert.equal(boardSize(200), 'Large')
-  assert.equal(clampZoom(5), 20); assert.equal(clampZoom(500), 200); assert.equal(clampZoom(NaN), 50)
+  assert.equal(clampZoom(2), 5); assert.equal(clampZoom(5), 5); assert.equal(clampZoom(500), 200); assert.equal(clampZoom(NaN), 50)
   assert.deepEqual(cleanPhoneTab({ zoom: 999 }), { zoom: 200 })
   const m = patchPhoneTab({}, phoneTabKey('t1', 'board'), { zoom: 65 })
   assert.deepEqual(readPhoneTabs(writePhoneTabs(m), ['t2']), {})   // closed tabs forget it
