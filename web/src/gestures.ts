@@ -26,7 +26,9 @@ export const GESTURES: GestureSpec[] = [
   { key: 'strip.photo.tap', view: 'Strip', target: 'A photo', gesture: 'tap', options: [['select', 'Select'], ['fullscreen', 'Full screen'], ['nothing', 'Nothing']], def: both('select'), phoneOnly: true },
   { key: 'strip.photo.double', view: 'Strip', target: 'A photo', gesture: 'double', options: [['fullscreen', 'Full screen'], ['darktable', 'Edit in darktable'], ['nothing', 'Nothing']], def: both('fullscreen'), phoneOnly: true },
   { key: 'library.photo.tap', view: 'Library', target: 'A photo', gesture: 'tap', options: [['open', 'Open the photo page'], ['select', 'Select'], ['fullscreen', 'Full screen']], def: both('open'), phoneOnly: true },
-  { key: 'library.photo.long', view: 'Library', target: 'A photo', gesture: 'long', options: [['select', 'Select'], ['open', 'Open the photo page'], ['fullscreen', 'Full screen'], ['nothing', 'Nothing']], def: both('select'), phoneOnly: true },
+  { key: 'library.photo.long', view: 'Library', target: 'A photo', gesture: 'long',
+    options: [['dragselect', 'Select (drag to select more)'], ['select', 'Select'], ['open', 'Open the photo page'], ['fullscreen', 'Full screen'], ['nothing', 'Nothing']],
+    def: { phone: 'dragselect', desktop: 'select' }, phoneOnly: true },
   { key: 'folders.folder.tap', view: 'Folders', target: 'A folder', gesture: 'tap', options: [['open', 'Open'], ['select', 'Select']], def: both('open'), phoneOnly: true },
 ]
 export const GESTURE_WORD: Record<Gesture, string> = { tap: 'Tap', double: 'Double tap', long: 'Long press' }
