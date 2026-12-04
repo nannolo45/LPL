@@ -37,7 +37,7 @@ export const VersionBadge = ({ p }: { p: Pick<Photo, 'versions'> }) =>
 export function VersionsStrip({ p, list, n }: { p: Photo; list: VersionInfo[]; n: number }) {
   const s = useStore()
   const [node, ask] = useAsk()
-  const { series } = useListTitle()
+  const { series, title: listTitle, place: listPlace } = useListTitle()
   const cur = list.find(v => v.n === n) || list[0]
   const refresh = async () => { const r = await api.get([p.id]); s.mergePhotos(r.items); bumpVersions() }
   const fail = (e: any) => s.toast(e?.message || String(e))
@@ -80,7 +80,7 @@ export function VersionsStrip({ p, list, n }: { p: Photo; list: VersionInfo[]; n
         {!cur.cover && <button className="btn" onClick={setCover}>Set as cover</button>}
         {canPin({ cover: p.cover, pin: p.pin, show: p.show }, cur.n) && series != null && <button className="btn" onClick={pin}>Use in series</button>}
         {s.isMobile && !s.isLocal  // the phone: the same device picker as the photo page (fix 1)
-          ? <EditOnDevice ids={[p.id]} start={p.id} version={cur.n} series={series} className="btn" label="Edit this version in darktable" />
+          ? <EditOnDevice ids={[p.id]} start={p.id} version={cur.n} series={series} title={listTitle} place={listPlace} className="btn" label="Edit this version in darktable" />
           : <button className="btn" onClick={() => s.editInDarktable([p.id], cur.n)}>Edit this version in darktable</button>}
         <button className="btn ghost" onClick={rename}>Name…</button>
         {cur.n > 0 && <button className="btn danger" onClick={del}>Delete…</button>}

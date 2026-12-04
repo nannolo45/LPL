@@ -158,3 +158,11 @@ test('access line: own key, shared password, revoked', async () => {
   assert.equal(rev.revokable, false); assert.equal(rev.warn, true)
   assert.equal(accessLine({ kind: 'revoked', token_id: 3, revoked: 20, refused: null }, 'Pixel', 1000, d).text, 'Access: key revoked D20. Pixel needs the password again.')
 })
+
+test('P9e: the link carries the place of a list, none for a tag list, and the explicit place wins', () => {
+  assert.ok(phoneEditLink({ origin, ids: [1], start: 1, title: 'Grecia/Athens/Bnw/02' }).includes('&place=Grecia%2FAthens%2FBnw%2F02'))
+  const tag = phoneEditLink({ origin, ids: [1], start: 1, title: 'places|Portugal', place: null })
+  assert.ok(tag.includes('&title=places%7CPortugal') && !tag.includes('place='))
+  assert.ok(phoneEditLink({ origin, ids: [1], start: 1, place: '2026/2026-11-28_Safelight' }).includes('&place=2026%2F2026-11-28_Safelight'))
+  assert.ok(!phoneEditLink({ origin, ids: [1], start: 1 }).includes('place='))
+})

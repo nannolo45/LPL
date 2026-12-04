@@ -5,14 +5,17 @@ import { useStore } from '../store'
 import { inShell, isAndroidBrowser, phoneEditLink } from '../devices'
 
 /** The current list's name for the phone app: the series, the folder or the tag it shows. */
-export function useListTitle(): { series: number | null; title: string | null } {
-  const s = useStore()
+export function useListTitle(): { series: number | null; title: string | null; place: string | null } {
+  return listTitleOf(useStore())
+}
+export function listTitleOf(s: ReturnType<typeof useStore>): { series: number | null; title: string | null; place: string | null } {
   const sid = s.filters.series ?? null
   // the full nested name ("Grecia/Atene/02"), as everywhere a series is sent to darktable (docs/strip-edit-nest.md)
-  if (sid != null) return { series: sid, title: nestedName({ kind: 'series', id: sid }, s.series, s.seriesFolders) || null }
-  if (s.filters.series_folder != null) return { series: null, title: nestedName({ kind: 'folder', id: s.filters.series_folder }, s.series, s.seriesFolders) || null }
-  if (s.filters.folder) return { series: null, title: s.filters.folder.split('/').filter(Boolean).join('/') || null }
-  return { series: null, title: s.filters.tag ?? null }
+  // `place` (R21): where the photos are sent from: the series, series folder or library folder; a tag is a list, not a place
+  if (sid != null) { const t = nestedName({ kind: 'series', id: sid }, s.series, s.seriesFolders) || null; return { series: sid, title: t, place: t } }
+  if (s.filters.series_folder != null) { const t = nestedName({ kind: 'folder', id: s.filters.series_folder }, s.series, s.seriesFolders) || null; return { series: null, title: t, place: t } }
+  if (s.filters.folder) { const t = s.filters.folder.split('/').filter(Boolean).join('/') || null; return { series: null, title: t, place: t } }
+  return { series: null, title: s.filters.tag ?? null, place: null }
 }
 
 /** "Edit on this phone": only in a browser on Android and not in local mode. A plain link the user taps (Android
@@ -31,8 +34,9 @@ export function usePhoneEdit() {
     return () => { document.removeEventListener('visibilitychange', h); window.clearTimeout(timer.current) }
   }, [])
   const available = isAndroidBrowser() && !!s.status && !s.isLocal
-  const link = (o: { ids: number[]; start: number; series?: number | null; title?: string | null; version?: number | null }) =>
-    phoneEditLink({ origin: location.origin, ...o })
+  const link = (o: { ids: number[]; start: number; series?: number | null; title?: string | null; version?: number | null; place?: string | null }) =>
+    // a button that names nothing sends from where this list is (series, folder; R21)
+    phoneEditLink({ origin: location.origin, ...(o.title == null && o.place === undefined ? { ...o, ...(({ title, place }) => ({ title, place }))(listTitleOf(s)) } : o) })
   const tapped = () => {
     setMissing(false)
     window.clearTimeout(timer.current)
@@ -48,14 +52,14 @@ export function usePhoneEdit() {
   return { available, link, tapped, note }
 }
 
-export function EditOnPhone({ ids, start, series, title, version, className = 'btn big', label = 'Edit on this phone' }: {
-  ids: number[]; start: number; series?: number | null; title?: string | null; version?: number | null; className?: string; label?: string
+export function EditOnPhone({ ids, start, series, title, version, place, className = 'btn big', label = 'Edit on this phone' }: {
+  ids: number[]; start: number; series?: number | null; title?: string | null; version?: number | null; place?: string | null; className?: string; label?: string
 }) {
   const ph = usePhoneEdit()
   if (!ph.available) return null
   return (
     <>
-      <a className={className} href={ph.link({ ids, start, series, title, version })} onClick={ph.tapped}
+      <a className={className} href={ph.link({ ids, start, series, title, version, place })} onClick={ph.tapped}
         style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' }}>{label}</a>
       {ph.note}
     </>

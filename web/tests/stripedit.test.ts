@@ -61,3 +61,21 @@ test('R21: the job carries where the photos were sent from as a list of names', 
   assert.equal('place' in editPayload([1], 3, null), false)
   assert.equal('place' in editPayload([1], undefined, ' / '), false)
 })
+
+// P9e: the place a send carries (docs/send-place-r21.md)
+test('P9e: a place given beside the title wins; null = none (a tag list has a title but no place)', () => {
+  assert.deepEqual(editPayload([1], undefined, 'places|Portugal', null), { ids: [1], title: 'places|Portugal' })
+  assert.deepEqual(editPayload([1], undefined, 'places|Portugal', undefined).place, ['places|Portugal'])  // old callers: derived from the title
+  assert.deepEqual(editPayload([1], undefined, null, 'Grecia/Athens').place, ['Grecia', 'Athens'])
+})
+
+test('P9e: series Grecia > frame Athens > nested Bnw > strip 02 sends exactly Grecia/Athens/Bnw/02', () => {
+  const folders2 = [] as any[]
+  const series2 = [S(20, 'Grecia')]
+  const rows = [{ depth: 0, frame: 1 }, { depth: 1, frame: 2 }, { depth: 2, lane: 'f3' }] as any
+  const labels: Record<number, string> = { 1: 'Athens', 2: 'Bnw' }
+  const above = headingsAbove(rows, 2).map(r => labels[r.frame!])
+  const title = nestJoin([...seriesParts(series2, folders2, 20), ...above, '02'])
+  assert.equal(title, 'Grecia/Athens/Bnw/02')
+  assert.deepEqual(editPayload([1, 2], undefined, title).place, ['Grecia', 'Athens', 'Bnw', '02'])
+})

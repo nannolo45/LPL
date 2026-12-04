@@ -18,3 +18,10 @@ NAS folder or a number:
   an agent whose heartbeat `caps` contain `place`; `server_caps` lists `place`. An older app gets the job unchanged.
 - App: announces `place`; a photo's latest send decides its place (a photo sent again from another place moves there).
   Without a place (older server, a send that named none) the app uses the NAS folder from `relpath` of `/checkout`.
+
+## P9e fixes
+- The server decides whether a job keeps its `place` from the caps of the heartbeat that takes it (they used to be read from the
+  row stored by the heartbeat before, so a phone announcing `place` for the first time got that job without it).
+- Every send path names its place: a device chosen in the sheet or picker (phone tray, photo page, Versions) and "Edit on this
+  phone" fall back to where the list is (series / series folder / library folder), as the desktop button already did; a tag list
+  has a title but no place (`place: null`); the Board's phone link no longer sends the bare series name.

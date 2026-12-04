@@ -276,7 +276,7 @@ export function MobileApp() {
           <button className="btn primary big" onClick={() => setSheet('edit')}>Rate & tag</button>
           {(() => { const ids = selectionIds(s.items.map(x => x.id), s.sel)  // only the selected photos
             // fix 1: the same device picker as the photo page (devices by name, the last one used preselected)
-            return <EditOnDevice ids={ids} start={ids[0]} series={list.series} title={list.title} label="darktable" className="btn big" /> })()}
+            return <EditOnDevice ids={ids} start={ids[0]} series={list.series} title={list.title} place={list.place} label="darktable" className="btn big" /> })()}
           {s.sel.length === 1 && (() => { const p = s.items.find(x => x.id === s.sel[0])  // the one selected photo's page
             return p ? <button className="btn big" onClick={() => openPhoto(p)}>Open</button> : null })()}
           <button className="btn big" aria-haspopup="dialog" onClick={() => setSheet('more')}>More</button>

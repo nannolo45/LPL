@@ -1236,7 +1236,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                   {selPhotosHere.length > 0 && <button className="btn" onClick={() => s.editInDarktable(selPhotosHere)}>Edit in darktable</button>}
                   {selPhotosHere.length > 0 && s.isMobile && (() => {  // the selected photos in the board's own order (as the full screen view pages through it)
                     const ids = selectionIds([...order, ...shown.filter(it => !pos.has(it.id))].map(it => it.id), selPhotosHere)
-                    return <EditOnPhone ids={ids} start={ids[0]} series={isFolder ? null : sid} title={name} className="btn" />
+                    return <EditOnPhone ids={ids} start={ids[0]} series={isFolder ? null : sid} className="btn" />
                   })()}
                   {selPhotosHere.length > 0 && <button className="btn" title={`Hide from the library and the board (${keysOf('hide')[0] || 'no key'})`} onClick={() => toggleHidden()}>{selPhotosHere.every(id => byPhoto.get(id)?.hidden) ? 'Unhide' : 'Hide'}</button>}
                   <button className="btn" onClick={removeSel} title={keysOf('boardDelete').join(', ')}>{selPhotosHere.length ? (isFolder && linked ? 'Remove from series' : 'Remove from board') : 'Delete'}</button>

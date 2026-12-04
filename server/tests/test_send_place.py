@@ -35,3 +35,22 @@ def test_an_older_app_gets_the_job_as_before(client):
     client.post("/api/jobs", json={"kind": "edit", "agent_id": old["id"], "payload": {"ids": [1], "place": ["Grecia"]}})
     jobs = beat(client, old, caps=["batch"])["jobs"]
     assert jobs and "place" not in jobs[0]["payload"]
+
+
+def test_first_heartbeat_with_the_cap_gets_the_place(client):
+    """P9e: a job queued for a phone that has not announced caps yet (app just updated, or a new device row): its first
+    heartbeat announces `place` and the job handed out in that same answer keeps its place."""
+    fresh = {"id": "android-place-first", "name": "Fresh", "os": "android"}
+    body = {"kind": "edit", "agent_id": fresh["id"], "payload": {"ids": [5], "place": ["Grecia", "Athens", "Bnw", "02"]}}
+    assert client.post("/api/jobs", json=body).status_code == 200
+    jobs = beat(client, fresh, caps=["batch", "place"])["jobs"]
+    assert jobs[0]["payload"]["place"] == ["Grecia", "Athens", "Bnw", "02"]
+
+
+def test_stale_stored_caps_do_not_hide_the_place(client):
+    """P9e: the app announced no `place` before (older build), now it does: the heartbeat's own caps decide."""
+    a = {"id": "android-place-upd", "name": "Upd", "os": "android"}
+    beat(client, a, caps=["batch"])
+    client.post("/api/jobs", json={"kind": "edit", "agent_id": a["id"], "payload": {"ids": [6], "place": ["2026", "2026-11-28_Safelight"]}})
+    jobs = beat(client, a, caps=["batch", "place"])["jobs"]
+    assert jobs[0]["payload"]["place"] == ["2026", "2026-11-28_Safelight"]
