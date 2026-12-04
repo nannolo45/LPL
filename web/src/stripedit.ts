@@ -64,6 +64,11 @@ export function stripHandoff(ids: number[], title: string, series: number | null
 export function editPayload(ids: number[], version?: number | null, title?: string | null): Record<string, unknown> {
   const p: Record<string, unknown> = { ids }
   if (version != null) p.version = version
-  if (title) p.title = title
+  if (title) {
+    p.title = title
+    // R21: where the photos were sent from, as a list of names (the app files them under it; an older server or app ignores it)
+    const place = title.split('/').map(x => x.trim()).filter(Boolean)
+    if (place.length) p.place = place
+  }
   return p
 }

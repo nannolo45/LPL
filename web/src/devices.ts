@@ -157,7 +157,7 @@ export function phoneEditLink(o: { origin: string; ids: number[]; start: number;
   let q = `server=${encodeURIComponent(o.origin)}&ids=${ids.join(',')}&start=${o.start}`
   if (o.version != null) q += `&version=${o.version}`  // R17: the version to open first (default: the cover)
   if (o.series != null) q += `&series=${o.series}`
-  if (o.title) q += `&title=${encodeURIComponent(o.title)}`
+  if (o.title) q += `&title=${encodeURIComponent(o.title)}&place=${encodeURIComponent(o.title.split('/').map(x => x.trim()).filter(Boolean).join('/'))}`  // R21: place = the nested name
   const fallback = encodeURIComponent(o.origin + '/android-app.html')
   return `intent://edit?${q}#Intent;scheme=lpldt;package=app.dtandroid;S.browser_fallback_url=${fallback};end`
 }

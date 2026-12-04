@@ -1034,6 +1034,7 @@ def series_add_matching(sid: int, body: Dict[str, Any] = Body(...)):
 
 # ---------------------------------------------------------------- agents + jobs (hand-off to darktable)
 from . import transfers  # noqa: E402  batches of photos sent to a device: totals, Stop, Resume (see transfers.py)
+from . import sendplace  # noqa: E402  R21: where a photo was sent from (see sendplace.py)
 from . import identity  # noqa: E402  device names, renames from LPL, one computer under two ids (see identity.py)
 from . import shared  # noqa: E402  shared darktable styles, presets and module layouts (R11, see shared.py)
 from . import luts  # noqa: E402  the LUT folder: lut 3D files carried between devices (R19, see luts.py)
@@ -1146,6 +1147,8 @@ def heartbeat(request: Request, body: Dict[str, Any] = Body(...)):
             c.execute("UPDATE jobs SET status='taken', taken=?, agent_id=?, attempts=COALESCE(attempts,0)+1 WHERE id=?",
                       (now, aid, j["id"]))
             payload = json.loads(j["payload"] or "{}")
+            if "place" in payload and "place" not in transfers.caps_of(c, aid):
+                payload = {k: v for k, v in payload.items() if k != "place"}  # R21: only for an app that announced the cap
             if j["kind"] == "render" and (j["attempts"] or 0) > 0:
                 payload = _render_left(c, j, payload)  # handed out again: not the photos rendered since it was made
             out.append({"id": j["id"], "kind": j["kind"], "payload": payload})
@@ -1160,7 +1163,7 @@ def heartbeat(request: Request, body: Dict[str, Any] = Body(...)):
             extra = {**extra, "stop_render": stop_render}
         if transfers.caps_of(c, aid):  # R18: what this server can do, for a device that announces caps (others: no new key)
             extra = {**extra, "server_caps": exports.SERVER_CAPS + shared.SERVER_CAPS + luts.SERVER_CAPS
-                                    + tokens.SERVER_CAPS}
+                                    + tokens.SERVER_CAPS + sendplace.SERVER_CAPS}
         c.commit()
     return {"jobs": out, "server_time": time.time(), **extra, **said}
 
@@ -1178,6 +1181,10 @@ def job_create(body: Dict[str, Any] = Body(...)):
             return {"id": 0, "agent_id": "local", "message": localedit.open_photos((body.get("payload") or {}).get("ids") or [])}
         except Exception as e:
             raise HTTPException(500, str(e))
+    if isinstance(body.get("payload"), dict) and "place" in body["payload"]:
+        body = {**body, "payload": {**body["payload"], "place": sendplace.clean_place(body["payload"]["place"])}}
+        if not body["payload"]["place"]:
+            del body["payload"]["place"]
     agent_id = body.get("agent_id")
     if not agent_id:
         online = [a for a in list_agents() if a["online"] and a["os"] != "android"]  # never pick a phone by itself

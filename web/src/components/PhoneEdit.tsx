@@ -11,7 +11,7 @@ export function useListTitle(): { series: number | null; title: string | null } 
   // the full nested name ("Grecia/Atene/02"), as everywhere a series is sent to darktable (docs/strip-edit-nest.md)
   if (sid != null) return { series: sid, title: nestedName({ kind: 'series', id: sid }, s.series, s.seriesFolders) || null }
   if (s.filters.series_folder != null) return { series: null, title: nestedName({ kind: 'folder', id: s.filters.series_folder }, s.series, s.seriesFolders) || null }
-  if (s.filters.folder) return { series: null, title: s.filters.folder.split('/').pop() || null }
+  if (s.filters.folder) return { series: null, title: s.filters.folder.split('/').filter(Boolean).join('/') || null }
   return { series: null, title: s.filters.tag ?? null }
 }
 

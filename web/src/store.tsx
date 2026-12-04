@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { editPayload } from './stripedit'
+import { editPayload, nestedName } from './stripedit'
 import { Agent, api, Filters, Photo, SeriesFolder, SeriesInfo, SortLevel, Tag } from './api'
 import { keysOf } from './shortcuts'
 import { agentLabel, needsDeviceChoice } from './devices'
@@ -299,8 +299,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  const contextPlace = (): string | null => {
+    const f = filters
+    if (f.series != null) return nestedName({ kind: 'series', id: f.series }, series, seriesFolders) || null
+    if (f.series_folder != null) return nestedName({ kind: 'folder', id: f.series_folder }, series, seriesFolders) || null
+    if (f.folder) return f.folder.split('/').filter(Boolean).join('/') || null
+    return null
+  }
+
   const editInDarktable = useCallback(async (ids: number[], version?: number, title?: string | null) => {
     if (!ids.length) return
+    // R21: sent from the open series, strip, folder or library folder when the button did not say where from
+    title = title ?? contextPlace()
     const payload = editPayload(ids, version, title)
     try {
       if (status?.mode === 'local') {
@@ -315,7 +325,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       toast(ag && ag.online ? `Sending ${ids.length} photo${ids.length > 1 ? 's' : ''} to darktable on ${agentLabel(ag, agents)}…`
         : 'Queued. It opens in darktable as soon as your PC agent is online.')
     } catch (e: any) { toast(e.message || String(e)) }
-  }, [agents, toast, status])
+  }, [agents, toast, status, filters, series, seriesFolders])
 
   const editOn = useCallback(async (ids: number[], agentId: string, version: number | undefined = pickVer.current, title: string | null | undefined = pickTitle.current) => {
     setDevicePick(null)

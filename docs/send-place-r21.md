@@ -1,0 +1,20 @@
+# R21: where a photo was sent from (brief P9d of darktable-android)
+
+The darktable app lists the photos it gets from LightPhotoLibrary under the place they were sent from, not under the
+NAS folder or a number:
+
+- sent from a library folder: the folder's path (`2026/2026-11-28_Safelight`): folder tree 2026 > 2026-11-28_Safelight,
+  film roll `2026-11-28_Safelight`;
+- sent from a series: the series path down to the frame or strip sent (`Grecia / Athens / Bnw / 02`): folder tree
+  Grecia > Athens > Bnw > 02, film roll `02`.
+
+## Contract (opt-in by caps, like R17/R18)
+- Web UI: every "Edit in darktable" / "Edit on this phone" (folder, series, strip or frame, board selection, phone tray,
+  photo page) sends the place: `POST /api/jobs` payload `"place": ["Grecia","Athens","Bnw","02"]` (next to the existing
+  `title`, the same names joined by `/`), and the R1 link gets `place=<names joined by "/">`. When a button names no place
+  the web UI uses the one it is opened in (series, series folder or library folder filter).
+- Server: `place` is cleaned (each name a safe file name: `\ / : * ? " < > |` and control characters become `_`, empty, `.`
+  and `..` dropped, 80 characters, 12 names) and stored with the job (`server/lpl/sendplace.py`). It is handed out only to
+  an agent whose heartbeat `caps` contain `place`; `server_caps` lists `place`. An older app gets the job unchanged.
+- App: announces `place`; a photo's latest send decides its place (a photo sent again from another place moves there).
+  Without a place (older server, a send that named none) the app uses the NAS folder from `relpath` of `/checkout`.
