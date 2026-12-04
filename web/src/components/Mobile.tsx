@@ -187,9 +187,10 @@ export function MobileApp() {
   const withTab = (sub: React.ReactNode) => tabName
     ? <><span className="mhead-tab ellipsis" role="button" tabIndex={0} title={`Tab: ${tabName}. Tap to rename`} onClick={renameTab}><span className="mhead-tab-k">Tab</span>{tabName}</span><span className="mhead-dot" aria-hidden="true">·</span>{sub}</>
     : sub
-  // a tab with a name of its own: that name is the header's big line, the page and what it shows under it
-  const H = (page: string, sub: React.ReactNode) => curTab?.title
-    ? { title: curTab.title, onTitle: renameTab, sub: <><span className="mhead-page">{page}</span>{sub != null && <span className="mhead-dot" aria-hidden="true">·</span>}{sub}</> }
+  // the open tab's name is the header's big line, the page and what it shows under it
+  // 4 Dec (owner): the tab's automatic name too ("All photos", "Grecia · ★4+"), not only one given by hand
+  const H = (page: string, sub: React.ReactNode) => tabName
+    ? { title: tabName, onTitle: renameTab, sub: <><span className="mhead-page">{page}</span>{sub != null && <span className="mhead-dot" aria-hidden="true">·</span>}{sub}</> }
     : { title: page, sub: withTab(sub) }
   const libSub = <><span className="ellipsis">{fmtCount(s.total)} photos · {scope}</span>{!cameFrom && scope !== 'all folders' && <button className="subx" aria-label="Show all folders" onClick={clearScope}>×</button>}</>
   let header: React.ReactNode
