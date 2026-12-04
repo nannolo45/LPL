@@ -175,7 +175,8 @@ def status():
     return {"photos": n, "scan": scanner.status, "agents": agents, "server_time": time.time(),
             "photo_root": str(config.photo_root), "version": app.version, "mode": config.mode,
             "build": build_info(),
-            "nas_url": config.nas_url if config.local else None}
+            "nas_url": config.nas_url if config.local else None,
+            "host_agent": config.host_agent if config.host else None}
 
 
 @app.post("/api/scan")
@@ -1042,6 +1043,8 @@ app.include_router(identity.router)
 app.include_router(shared.router)
 app.include_router(luts.router)
 app.include_router(tokens.router)  # per-device tokens (R7)
+from . import hosting  # noqa: E402  a PC hosting its own folders for its other devices (docs/host-from-pc.md)
+app.include_router(hosting.router)
 
 
 def list_agents() -> List[dict]:
@@ -1133,6 +1136,13 @@ def heartbeat(request: Request, body: Dict[str, Any] = Body(...)):
                               (aid, now - config.job_retry_seconds, JOB_MAX_HANDOUTS - 1)).fetchall()
         out = []
         for j in jobs:
+            if config.host and aid == config.host_agent and j["kind"] != "render":
+                # an unaddressed job taken by the hosting PC's own agent: its photos are already there, so darktable
+                # opens the originals in place; no copy of the host's photos onto the host
+                c.execute("UPDATE jobs SET status='done', taken=?, ended=?, agent_id=? WHERE id=?", (now, now, aid, j["id"]))
+                transfers.on_done(c, j["id"], {"status": "done"})
+                hosting.in_place(j["kind"], json.loads(j["payload"] or "{}"))
+                continue
             c.execute("UPDATE jobs SET status='taken', taken=?, agent_id=?, attempts=COALESCE(attempts,0)+1 WHERE id=?",
                       (now, aid, j["id"]))
             payload = json.loads(j["payload"] or "{}")
@@ -1172,6 +1182,8 @@ def job_create(body: Dict[str, Any] = Body(...)):
     if not agent_id:
         online = [a for a in list_agents() if a["online"] and a["os"] != "android"]  # never pick a phone by itself
         agent_id = online[0]["id"] if len(online) == 1 else None
+    if config.host and agent_id and agent_id == config.host_agent and kind != "render":
+        return {"id": 0, "agent_id": agent_id, "message": hosting.in_place(kind, body.get("payload") or {})}
     with db.write_lock:
         c = db.conn()
         cur = c.execute("INSERT INTO jobs(agent_id,kind,payload,created) VALUES(?,?,?,?)",
@@ -1570,6 +1582,8 @@ async def put_xmp(pid: int, request: Request, checkout_ts: float = 0, agent: str
             autotag.xmp_arrived(pid)
         db.conn().commit()
     autotag.mark([pid])
+    if config.host:
+        hosting.reload_in_darktable(img)  # the hosting PC's darktable may have this photo open: re-read the sidecar
     return Response(data, media_type="application/rdf+xml", headers={"X-LPL-Merged": "1" if merged else "0"})
 
 
@@ -1916,9 +1930,20 @@ def _local_only():
         raise HTTPException(400, "only in a PC's local library")
 
 
+def _pc_admin(request: Request):
+    """Which folders of a PC are in its library: local mode, or host mode from that PC itself only (a phone or another
+    PC on the network must not browse the host's disks or add folders, even with the password)."""
+    if config.local:
+        return
+    if config.host and hosting.is_loopback(request):
+        return
+    raise HTTPException(403 if config.host else 400,
+                        "only on the PC that hosts the library" if config.host else "only in a PC's local library")
+
+
 @app.get("/api/library/folders")
-def library_folders():
-    _local_only()
+def library_folders(request: Request):
+    _pc_admin(request)
     c = db.conn()
     out = []
     for name, root in scanner.roots():
@@ -1929,33 +1954,21 @@ def library_folders():
 
 
 @app.post("/api/library/folders")
-def library_add(body: Dict[str, Any] = Body(...)):
-    _local_only()
-    p = Path((body.get("path") or "").strip().strip('"')).expanduser()
-    if not p.is_dir():
-        raise HTTPException(400, "folder not found: %s" % p)
-    p = p.resolve()
-    items = json.loads(db.get_setting("roots", "[]"))
-    for r in items:
-        rp = Path(r["path"]).resolve()
-        if rp == p or rp in p.parents or p in rp.parents:
-            raise HTTPException(409, "already in the library (overlaps %s)" % r["path"])
-    base = p.name or str(p).strip(":\\/") or "Photos"
-    name, k = base, 2
-    names = {r["name"] for r in items}
-    while name in names:
-        name, k = "%s (%d)" % (base, k), k + 1
-    items.append({"name": name, "path": str(p)})
-    db.set_setting("roots", json.dumps(items))
+def library_add(request: Request, body: Dict[str, Any] = Body(...)):
+    _pc_admin(request)
+    try:
+        name = scanner.add_root(body.get("path") or "")
+    except ValueError as e:
+        raise HTTPException(409 if "already" in str(e) else 400, str(e))
     import threading
     threading.Thread(target=scanner.scan, daemon=True).start()
     return {"name": name}
 
 
 @app.post("/api/library/folders/remove")
-def library_remove(body: Dict[str, Any] = Body(...)):
+def library_remove(request: Request, body: Dict[str, Any] = Body(...)):
     """Forget a folder (the photos on disk are not touched)."""
-    _local_only()
+    _pc_admin(request)
     name = body.get("name")
     items = [r for r in json.loads(db.get_setting("roots", "[]")) if r["name"] != name]
     db.set_setting("roots", json.dumps(items))
@@ -1972,9 +1985,9 @@ def library_remove(body: Dict[str, Any] = Body(...)):
 
 
 @app.get("/api/fs/list")
-def fs_list(path: str = ""):
-    """Folder picker for 'add folder' (local library only)."""
-    _local_only()
+def fs_list(request: Request, path: str = ""):
+    """Folder picker for 'add folder' (local library, or the hosting PC itself)."""
+    _pc_admin(request)
     if not path:
         if os.name == "nt":
             import string

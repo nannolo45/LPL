@@ -69,13 +69,35 @@ def _walk(root: Path, skip: set = frozenset(), side: Optional[list] = None):
 def roots():
     """[(name, folder)]. NAS mode: one unnamed root. Local mode: the folders added in the web app,
     each shown as a top-level folder named after it."""
-    if not config.local:
+    if not config.multi_root:
         return [("", config.photo_root)]
     try:
         items = json.loads(db.get_setting("roots", "[]"))
     except ValueError:
         items = []
     return [(r["name"], Path(r["path"]).resolve()) for r in items]
+
+
+def add_root(path: str) -> str:
+    """Add a folder to the library of a PC (local and host mode). Returns its name; ValueError when it is not a
+    folder or overlaps one already in."""
+    p = Path((path or "").strip().strip('"')).expanduser()
+    if not p.is_dir():
+        raise ValueError("folder not found: %s" % p)
+    p = p.resolve()
+    items = json.loads(db.get_setting("roots", "[]"))
+    for r in items:
+        rp = Path(r["path"]).resolve()
+        if rp == p or rp in p.parents or p in rp.parents:
+            raise ValueError("already in the library (overlaps %s)" % r["path"])
+    base = p.name or str(p).strip(":\\/") or "Photos"
+    name, k = base, 2
+    names = {r["name"] for r in items}
+    while name in names:
+        name, k = "%s (%d)" % (base, k), k + 1
+    items.append({"name": name, "path": str(p)})
+    db.set_setting("roots", json.dumps(items))
+    return name
 
 
 def rel_of(p: Path) -> str:
@@ -89,7 +111,7 @@ def rel_of(p: Path) -> str:
 
 
 def abs_of(relpath: str) -> Path:
-    if config.local:
+    if config.multi_root:
         name, _, rest = relpath.partition("/")
         root = dict(roots()).get(name)
         if root is None:
@@ -280,7 +302,22 @@ def _do_preview(pid: int, rel: str, ext: str, orient: int) -> None:
         autotag.mark([pid])
 
 
+def _low_priority() -> None:
+    """Host mode: this preview thread yields to whatever the PC's owner is doing (the first pass can take an hour)."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            k = ctypes.windll.kernel32
+            k.SetThreadPriority(k.GetCurrentThread(), -1)  # THREAD_PRIORITY_BELOW_NORMAL
+        else:
+            os.nice(10)  # Linux: per thread
+    except Exception:  # pragma: no cover
+        pass
+
+
 def _worker() -> None:
+    if config.low_priority:
+        _low_priority()
     while True:
         _prio, _n, pid, rel, ext, orient = _pq.get()
         try:
