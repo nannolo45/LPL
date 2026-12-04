@@ -117,6 +117,9 @@ export function MobileApp() {
   const [askNode, ask] = useAsk()
   const [devices, setDevices] = useState(false)  // the Devices page, over whatever was open; Back returns to that
   const closeDevices = () => { setDevices(false); if (s.view === 'work') s.setView('grid') }
+  // 4 Dec (owner): unselecting the last photo (or "Select none") leaves select mode, as Android's gallery apps do
+  const hadSel = useRef(0)
+  useEffect(() => { if (selecting && hadSel.current > 0 && s.sel.length === 0) setSelecting(false); hadSel.current = s.sel.length }, [s.sel, selecting])
   useEffect(() => { if (photo != null && s.sel.length === 1 && s.sel[0] !== photo) setPhoto(s.sel[0]) }, [s.sel])
   useEffect(() => { if (photo != null) photoShown(s.activeTab, photo) }, [photo])  // the grid shows it when you go back
   useEffect(() => { if (s.filters.q) setSearch(true) }, [s.filters.q, s.activeTab])  // a search is active: its field shows
