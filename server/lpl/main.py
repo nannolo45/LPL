@@ -20,7 +20,7 @@ def check_writable() -> None:
                   "create it yourself before starting the container, or change its owner to this user.",
                   config.data_dir, e, os.getuid() if hasattr(os, "getuid") else "?")
         raise SystemExit(1)
-    if config.local:
+    if config.multi_root:
         return
     if not config.photo_root.is_dir():
         log.error("Photo folder %s not found: check the volume line in docker-compose.yml.", config.photo_root)
@@ -33,6 +33,22 @@ def create_app():
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(name)s %(levelname)s %(message)s")
     check_writable()
     db.init()
+    if config.host:
+        from . import scanner as sc
+        import json
+        seen = json.loads(db.get_setting("host_roots_seen", "[]"))
+        for r in config.host_roots:  # the folders chosen in the agent's setup, each added once (removable later)
+            if r in seen:
+                continue
+            try:
+                sc.add_root(r)
+                seen.append(r)
+            except ValueError as e:
+                if "already" in str(e):
+                    seen.append(r)
+                else:
+                    logging.getLogger("lpl").warning("photo folder %s", e)
+        db.set_setting("host_roots_seen", json.dumps(seen))
     from . import series
     series.resync_nested_once()
     api.mount_web()
@@ -40,15 +56,19 @@ def create_app():
         scanner.start_background()
         from . import autotag
         autotag.start_background()
-    if config.local:
+    if config.multi_root:  # darktable on this PC edits the photos in place
         from . import localedit
         localedit.start_background()
     return api.app
 
 
 def run():
+    host = os.environ.get("HOST", "0.0.0.0")
+    if config.host:
+        from .hosting import check_bind
+        check_bind(host, config.password)
     app = create_app()
-    uvicorn.run(app, host=os.environ.get("HOST", "0.0.0.0"), port=int(os.environ.get("PORT", "8080")),
+    uvicorn.run(app, host=host, port=int(os.environ.get("PORT", "8080")),
                 log_level=os.environ.get("LOG_LEVEL", "info").lower(), proxy_headers=True)
 
 

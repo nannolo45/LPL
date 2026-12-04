@@ -6,3 +6,4 @@ pillow>=10.3
 lxml>=5.2
 rawpy>=0.21
 numpy>=1.26
+segno>=1.5  # QR code of the address in host mode (docs/host-from-pc.md)

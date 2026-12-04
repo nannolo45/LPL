@@ -6,6 +6,8 @@
 #   2. asks for the NAS address and finds darktable (setup)
 #   3. installs the darktable bridge script (lpl_bridge.lua + a line in luarc)
 #   4. starts the agent now and at every login (shortcut in the Startup folder, no console window)
+#   5. when this PC hosts its library (no NAS): asks once to add a Windows firewall rule for its port
+#      (LAN and Tailscale addresses only; docs/host-from-pc.md)
 
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -96,6 +98,7 @@ if (-not $usePython) {
         $c = Get-Content $cfgFile -Raw | ConvertFrom-Json
         if ($c.local_port) { $port = $c.local_port }
         if ($c.PSObject.Properties.Name -contains "local_library") { $local = [bool]$c.local_library }
+        if ($c.host) { $local = $true; $port = 8080; if ($c.host_port) { $port = $c.host_port } }  # the hosted library is this PC's
     }
     $urlText = "[InternetShortcut]`r`nURL=http://localhost:$port/`r`nIconFile=$(Join-Path $dest 'lpl-agent.exe')`r`nIconIndex=0`r`n"
     $places = @([Environment]::GetFolderPath("Programs"), [Environment]::GetFolderPath("Desktop"))
@@ -105,9 +108,30 @@ if (-not $usePython) {
     }
 }
 
+# --- hosting: let the phone and other PCs reach the port (asked once: skipped when the rule exists)
+$hostCfg = Join-Path $env:APPDATA "LightPhotoLibrary\agent.json"
+if (Test-Path $hostCfg) {
+    $hc = Get-Content $hostCfg -Raw | ConvertFrom-Json
+    if ($hc.host) {
+        $hp = 8080; if ($hc.host_port) { $hp = $hc.host_port }
+        $rule = "LightPhotoLibrary host"
+        & netsh advfirewall firewall show rule name="$rule" | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            $a = Read-Host "Allow your phone and other PCs to reach this PC's library through the Windows firewall (port $hp, home network and Tailscale only)? [Y/n]"
+            if (-not $a -or $a -match '^[yY]') {
+                $fwArgs = "advfirewall firewall add rule name=`"$rule`" dir=in action=allow protocol=TCP localport=$hp profile=any remoteip=LocalSubnet,100.64.0.0/10"
+                try {
+                    Start-Process -FilePath netsh -ArgumentList $fwArgs -Verb RunAs -Wait -WindowStyle Hidden
+                    Write-Host "Firewall rule '$rule' added."
+                } catch { Write-Host "Firewall rule not added (administrator permission refused). See docs/host-from-pc.md." -ForegroundColor Yellow }
+            }
+        }
+    }
+}
+
 Write-Host ""
 Write-Host "Done. The agent runs now and at every login." -ForegroundColor Green
-if (-not $usePython -and $local) { Write-Host "Local library on this PC: http://localhost:$port  (shortcut on the desktop)" }
+if (-not $usePython -and $local) { Write-Host "Library on this PC: http://localhost:$port  (shortcut on the desktop)" }
 Write-Host "Log file: $env:LOCALAPPDATA\LightPhotoLibrary\agent.log"
 Write-Host "Restart darktable once so it loads the bridge script."
 Read-Host "Press Enter to close"

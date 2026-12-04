@@ -7,7 +7,9 @@ LPL_PASSWORD   optional shared password for the web UI and the PC agent
 PREVIEW_WORKERS number of threads used to extract previews
 WEB_DIR        folder with the built web UI (served at /)
 LPL_MODE       "nas" (default: one photo folder, PHOTO_ROOT) or "local" (a PC's own library: several folders
-               added in the web app, darktable opened directly, "Send to NAS")
+               added in the web app, darktable opened directly, "Send to NAS") or "host" (a PC hosts its own photo
+               folders for its other devices: the NAS server, unchanged, over that PC's folders; darktable on that PC
+               edits in place. docs/host-from-pc.md)
 EXIFTOOL       path of the exiftool program (default: "exiftool" on the PATH)
 TZ             time zone, as Area/City (e.g. Europe/Lisbon): where a day ends for the list of edits (saves of one
                device on one photo on one day are one entry). Unset: the system's local time (UTC in Docker).
@@ -19,6 +21,12 @@ JOB_RETRY_SECONDS  a job an agent took but never reported done is handed to that
 Local mode only (set by the PC agent, which hosts the local library):
 LPL_DARKTABLE  darktable program, LPL_DT_LIBRARY its library file, LPL_BRIDGE_DIR the bridge folder
 LPL_NAS_URL / LPL_NAS_PASSWORD  where "Send to NAS" uploads to
+
+Host mode only (set by the PC agent):
+LPL_HOST_AGENT the id of the agent running on the hosting PC: its edit jobs open darktable in place, no copies
+LPL_ROOTS      photo folders (separated by os.pathsep) added to the library at start
+LPL_LOW_PRIORITY  "1": the preview threads run at low priority (the PC is in use while the first pass runs)
+LPL_DT_LIBRARY may be "default": darktable is started with its own library (the one the PC's owner uses)
 """
 import os
 from pathlib import Path
@@ -44,10 +52,23 @@ class Config:
         self.bridge_dir = Path(os.environ.get("LPL_BRIDGE_DIR", str(self.data_dir / "bridge")))
         self.nas_url = os.environ.get("LPL_NAS_URL", "").rstrip("/")
         self.nas_password = os.environ.get("LPL_NAS_PASSWORD", "")
+        self.host_agent = os.environ.get("LPL_HOST_AGENT", "")
+        self.host_roots = [r for r in os.environ.get("LPL_ROOTS", "").split(os.pathsep) if r.strip()]
+        self.low_priority = os.environ.get("LPL_LOW_PRIORITY", "") == "1"
 
     @property
     def local(self) -> bool:
         return self.mode == "local"
+
+    @property
+    def host(self) -> bool:
+        """A PC hosting its own folders for its other devices: everything else behaves as in NAS mode."""
+        return self.mode == "host"
+
+    @property
+    def multi_root(self) -> bool:
+        """Several photo folders added on the PC (local and host mode) instead of one PHOTO_ROOT."""
+        return self.mode in ("local", "host")
 
     @property
     def db_path(self) -> Path:
