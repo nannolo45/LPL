@@ -1,4 +1,4 @@
-import { tray } from '../tray'
+import { tray, useTray } from '../tray'
 import { useEffect, useRef, useState } from 'react'
 import { api, coverUrl, Photo } from '../api'
 import { useStore } from '../store'
@@ -63,13 +63,26 @@ function SeriesTab({ open, board }: { open: (key: number) => void; board: (key: 
       </button>
       <div className="row" style={{ gap: 8 }}>
         <button className="btn primary big grow" onClick={() => board(key)}>{folder ? 'Open' : 'Board'}</button>
-        <button className="btn big grow" onClick={() => open(key)}>Photos in order</button>
+        <button className="btn big grow" onClick={() => open(key)}>Open photos</button>
       </div>
     </div>
   )
+  const trayIds = useTray()
   return (
     <div className="scroll">
       <div className="col" style={{ padding: '0 14px', gap: 12 }}>
+        {trayIds.length > 0 && (  // 4 Dec: the tray shows here too, where its photos get placed
+          <div className="card" aria-label="Tray">
+            <div className="row"><b className="grow">Tray</b><span className="muted">{trayIds.length}</span></div>
+            <div className="row" style={{ gap: 3, overflow: 'hidden' }}>
+              {trayIds.slice(0, 6).map(id => <img key={id} src={coverUrl({ id, v: 0 })} alt="" style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 4 }} />)}
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <span className="small muted grow">Photos you collected with “Tray”. Open a series’ Board or Strip to place them.</span>
+              <button className="btn big" onClick={() => tray.clear()}>Clear</button>
+            </div>
+          </div>
+        )}
         {tree.entries.map(e => e.kind === 'folder'
           ? card(-e.folder.id, e.folder.name, `${e.folder.total_series ?? e.folder.series_count} series · ${e.folder.total_count ?? e.folder.count}`, s.series.filter(x => x.folder_id != null && folderSubtree(s.seriesFolders, e.folder.id).has(x.folder_id)).flatMap(x => x.covers.slice(0, 2)).slice(0, 6), true)
           : card(e.series.id, e.series.name, String(e.series.count), e.series.covers, false))}

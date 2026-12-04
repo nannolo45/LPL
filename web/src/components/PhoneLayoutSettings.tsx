@@ -96,7 +96,7 @@ export function PhoneLayoutSettings({ start, boardSettings }: { start?: Settings
       </div>
       {sp === 'board' ? <BoardLayoutSettings more={boardSettings} /> : <>
       {sp === 'folders' && <><b style={{ marginTop: -4 }}>Folder tiles</b><FolderTilesSettings /><b>A folder’s photos</b></>}
-      <span className="small muted" style={{ marginTop: -8 }}>{pg === 'lib' ? 'The Library tab.' : pg === 'folders' ? 'The photos of a folder opened from the Folders tab.' : 'A series’ photos in order (“Photos in order” on the Series tab).'}</span>
+      <span className="small muted" style={{ marginTop: -8 }}>{pg === 'lib' ? 'The Library tab.' : pg === 'folders' ? 'The photos of a folder opened from the Folders tab.' : 'A series’ photos in order (“Open photos” on the Series tab).'}</span>
       <Seg label="Opens as" value={p.start} opts={[['grid', 'Grid type'], ['list', 'List type']]} set={v => setP({ start: v })} />
       <Seg label="Grid type" value={p.gridKind} opts={[['grid', 'Squares'], ['justified', 'Justified']]} set={v => setP({ gridKind: v })} />
       <Seg label="List type" value={p.listKind} opts={[['list', 'List'], ['compact', 'Compact list']]} set={v => setP({ listKind: v })} />
