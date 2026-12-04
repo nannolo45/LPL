@@ -237,7 +237,9 @@ export function MobileApp() {
       {onLib && (selecting
         ? <div className="mview">
             <span className="grow" style={{ fontWeight: 600 }}>{s.sel.length} selected</span>
-            <button className="btn big" onClick={() => s.selectAll()}>All</button>
+            {s.sel.length > 0  // 4 Dec: clear the selection and keep selecting (Done also leaves select mode)
+              ? <button className="btn big" onClick={() => s.setSel([])}>None</button>
+              : <button className="btn big" onClick={() => s.selectAll()}>All</button>}
             <button className="btn primary big" onClick={() => { setSelecting(false); s.setSel([]) }}>Done</button>
           </div>
         : <ViewBar layout={TL.layout} page={TL.page} onSort={() => setSheet('sort')} onFilter={() => setSheet('filter')} setLayout={TL.setLayout} />)}
