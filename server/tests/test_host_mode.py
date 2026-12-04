@@ -207,3 +207,36 @@ def test_darktable_edit_on_host_recorded_as_that_pc(host):
         if ev:
             break
     assert ev and ev[0]["source"] == "agent" and ev[0]["agent_id"] == "host-pc"
+
+
+# ---------------------------------------------------------------- the PC agent's side
+def _agent(tmp_path, monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lpl_agent_host_test", SERVER.parent / "agent" / "lpl_agent.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    monkeypatch.setattr(m, "config_path", lambda: tmp_path / "agent.json")
+    return m
+
+
+def test_agent_never_hosts_without_password(tmp_path, monkeypatch):
+    m = _agent(tmp_path, monkeypatch)
+    before = os.environ.get("LPL_MODE")
+    cfg = {"id": "x", "host": True, "host_password": " ", "host_port": 8080, "host_folders": [str(tmp_path)]}
+    assert m.start_host_library(cfg) is False
+    assert "password is required" in m.HOST["error"]
+    assert os.environ.get("LPL_MODE") == before  # nothing was started or configured
+    assert m.start_host_library({"id": "x", "host": False}) is False
+
+
+def test_agent_talks_to_its_own_hosted_library(tmp_path, monkeypatch):
+    m = _agent(tmp_path, monkeypatch)
+    cfg = {"id": "x", "server": "http://nas:8080", "password": "old", "token": "nas-key", "token_id": 3,
+           "host": True, "host_port": 8123, "host_password": "pw"}
+    m.apply_host(cfg)
+    assert cfg["server"] == "http://127.0.0.1:8123" and cfg["password"] == "pw"
+    assert "token" not in cfg and "token_id" not in cfg  # the NAS's key would be refused by the host
+    assert json.loads((tmp_path / "agent.json").read_text())["server"] == "http://127.0.0.1:8123"
+    cfg2 = {"id": "x", "server": "http://nas:8080", "host": False}
+    m.apply_host(cfg2)
+    assert cfg2["server"] == "http://nas:8080"
