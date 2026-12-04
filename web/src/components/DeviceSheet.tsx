@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { useBackLayer } from '../back'
 import { isPhoneAgent } from '../devices'
-import { defaultEditTarget, editChoices, editStatus } from '../phonephoto'
+import { defaultEditTarget, editChoices, editJobIds, editStatus } from '../phonephoto'
 import { usePhoneEdit } from './PhoneEdit'
 
 export const K_TARGET = 'lpl.phone.editTarget'
@@ -14,7 +14,10 @@ const store = {
   get: (k: string) => { try { return localStorage.getItem(k) } catch { return null } },
   set: (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* ignore */ } },
 }
-type Handoff = { ids: number[]; start: number; series?: number | null; title?: string | null; version?: number | null }
+type Handoff = { ids: number[]; start: number; series?: number | null; title?: string | null; version?: number | null
+  /** the photos the job checks out on the device; default ids. The photo page sends only its photo: ids is the list,
+   *  which only the app link carries (as the filmstrip, fetched when opened) */
+  jobIds?: number[] }
 
 /** The chosen device, editing there, and the short status after it. A job is queued for the chosen agent. When that
  *  agent is a phone and this is a browser on Android, the status also offers the hand-off link to open the darktable
@@ -33,7 +36,7 @@ export function useEditTarget(floating = false) {
     const app = !!a && isPhoneAgent(a) && ph.available ? h : null
     setSt({ text: editStatus(key, s.agents), app })
     window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setSt(null), app ? 12000 : 6000)
-    s.editOn(h.ids, key, h.version ?? undefined)
+    s.editOn(editJobIds(h), key, h.version ?? undefined)
   }
   const status = <>
     {st && (!floating || st.app) && <span className={floating ? 'toast row' : 'small pp-status'} role="status"
