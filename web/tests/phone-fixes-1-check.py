@@ -219,9 +219,9 @@ def main(py: str, shots: Path) -> None:
             ov = ph.get_by_role("dialog", name="Open tabs")
             expect(ov).to_be_visible()
             assert ov.locator(".mhead").get_by_role("button", name=re.compile("Close")).count() == 0
-            expect(ov.locator(".mhead").get_by_role("button", name="Done")).to_have_class(re.compile("primary"))
+            expect(ov.locator(".mhead").get_by_role("button", name="Done")).to_have_class(re.compile("sheet-x"))  # phone-ui-consistency: Done like every sheet header
             shot(ph, "overview")
-            results.append("overview: header has Done (primary) and ⋮ only; bar shows 'Tabs' selected")
+            results.append("overview: header has Done (the standard header Done) and ⋮ only; bar shows 'Tabs' selected")
             ov.get_by_label("More options").click()
             ph.get_by_role("menuitem", name="Close other tabs").click()
             q = ph.get_by_role("dialog", name="Close 2 other tabs?")
