@@ -519,7 +519,7 @@ export function DevicesView() {
   const total = s.agents.reduce((n, a) => n + (a.state?.working_set || []).filter(w => w.status !== 'downloading').length, 0)
   const settingsLink = <button className="linkbtn small soft" style={{ textDecoration: 'underline', whiteSpace: 'nowrap' }} title="A device's details, the library on the NAS, and what happens when photos have arrived" onClick={() => setSettings(true)}>Device settings</button>
   const none = !s.agents.length && (
-    <div className="card soft" style={{ lineHeight: 1.6 }}>
+    <div className="card soft devnone" style={{ lineHeight: 1.6 }}>
       No PC agent has connected yet. Install it on your Windows (or Linux) PC: see <b>agent/README</b> in the download.
       Once it runs, it appears here and “Edit in darktable” opens photos on that PC.
     </div>
