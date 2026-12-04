@@ -68,7 +68,7 @@ export function RenderDialog() {
       <div className="backdrop" onClick={close} />
       <div className={(s.isMobile ? 'sheet' : 'dialog') + ' renderdlg'} role="dialog" aria-label="Update previews from the darktable edits">
         {s.isMobile && <span className="grab" />}
-        <span className="display" style={{ fontSize: 19, fontWeight: 500 }}>Update previews from the darktable edits</span>
+        <span className={'display' + (s.isMobile ? ' sheet-t' : '')} style={s.isMobile ? undefined : { fontSize: 19, fontWeight: 500 }}>Update previews from the darktable edits</span>
         {!n ? <span className="soft">Counting…</span> : (
           <>
             <span className="soft" style={{ lineHeight: 1.5 }}>

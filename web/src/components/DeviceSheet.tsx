@@ -60,8 +60,8 @@ function DeviceSheet({ current, send, onPick, onClose }: {
       <div className="backdrop" onClick={onClose} />
       <div className="sheet" role="dialog" aria-label={send ? 'Send to device' : 'Edit in darktable on'}>
         <span className="grab" />
-        <div className="row"><span className="display grow" style={{ fontSize: 19, fontWeight: 500 }}>{send ? 'Send to device' : 'Edit in darktable on'}</span>
-          <button className="btn big" onClick={onClose}>Cancel</button></div>
+        <div className="row sheet-h"><span className="display grow sheet-t">{send ? 'Send to device' : 'Edit in darktable on'}</span>
+          <button className="btn big sheet-x" onClick={onClose}>Cancel</button></div>
         <div className="col pp-devs" role="radiogroup" aria-label="Device">
           {ch.map(c => (
             <button key={c.key} role="radio" aria-checked={c.key === current} className={'pp-dev' + (c.key === current ? ' on' : '')} onClick={() => onPick(c.key)}>

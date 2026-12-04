@@ -36,7 +36,7 @@ function AskBox({ q }: { q: Open }) {
       <div className="backdrop" onClick={() => q.done(null)} />
       <form className={s.isMobile ? 'sheet' : 'dialog'} role="dialog" aria-label={q.title} onSubmit={e => { e.preventDefault(); if (can) q.done(q.field ? v.trim() : 'yes') }}>
         {s.isMobile && <span className="grab" />}
-        <span className="display" style={{ fontSize: 19, fontWeight: 500 }}>{q.title}</span>
+        <span className={'display' + (s.isMobile ? ' sheet-t' : '')} style={s.isMobile ? undefined : { fontSize: 19, fontWeight: 500 }}>{q.title}</span>
         {q.text && <span className="soft" style={{ lineHeight: 1.5 }}>{q.text}</span>}
         {q.field && <input ref={inp} className="input" style={s.isMobile ? { height: 44, fontSize: 16 } : undefined} placeholder={q.field} aria-label={q.field} value={v} onChange={e => setV(e.target.value)} />}
         <div className="row" style={{ justifyContent: 'flex-end' }}>

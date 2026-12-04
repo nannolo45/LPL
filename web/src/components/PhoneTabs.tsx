@@ -107,7 +107,7 @@ export function TabsOverview({ onClose }: { onClose: () => void }) {
       <div className="mhead">
         <div className="mhead-t"><span className="display">{tabs.length} tab{tabs.length > 1 ? 's' : ''}</span></div>
         <div className="mhead-r">
-          <button className="btn primary big" onClick={onClose}>Done</button>
+          <button className="btn big sheet-x" onClick={onClose}>Done</button>
           <button className="iconbtn" aria-label="More options" aria-haspopup="menu" onClick={() => setMore(true)}>{IC.more}</button>
         </div>
       </div>
@@ -123,7 +123,7 @@ export function TabsOverview({ onClose }: { onClose: () => void }) {
                   <span className="mosaic">{Array.from({ length: 9 }, (_, i) => { const p = mos[t.id]?.[i]; return <span key={i}>{p && <Thumb p={p} />}</span> })}</span>
                 </button>
                 {editing === t.id
-                  ? <input autoFocus className="input" style={{ height: 36, fontSize: 14 }} defaultValue={t.title || title} aria-label="Tab name"
+                  ? <input autoFocus className="input" defaultValue={t.title || title} aria-label="Tab name"
                       onBlur={e => { s.renameTab(t.id, e.target.value === title && !t.title ? '' : e.target.value); setEditing(null) }}
                       onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setEditing(null) }} />
                   : <span className="row" style={{ gap: 2, minWidth: 0 }}>
@@ -149,7 +149,7 @@ export function TabsOverview({ onClose }: { onClose: () => void }) {
             <span className="mtabcard-l">Library, all photos</span>
           </button>
         </div>
-        <p className="small muted" style={{ padding: '4px 16px 16px' }}>⋯ on a tab (or press and hold it) renames or duplicates it; tapping the tab’s name at the top of a page renames it too. The same tabs as on the desktop in this browser.</p>
+        <p className="small muted mtabs-help">⋯ or press and hold a tab to rename or duplicate it; tap the name at the top of a page to rename it too. Same tabs as on the desktop in this browser.</p>
       </div>
       {more && <MenuSheet items={[tabs.length > 1 ? ['Close other tabs', () => { void closeOthers() }] : null, ['New tab', () => { s.newTab(); onClose() }]]} onClose={() => setMore(false)} />}
       {askEl}

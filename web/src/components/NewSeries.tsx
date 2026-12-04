@@ -21,7 +21,7 @@ export function NewSeriesSheet({ onCreate, onClose }: { onCreate: (name: string)
       <div className="backdrop" onClick={onClose} />
       <form className="sheet" role="dialog" aria-label="New series" onSubmit={e => { e.preventDefault(); go() }}>
         <span className="grab" />
-        <div className="row"><span className="display grow" style={{ fontSize: 19, fontWeight: 500 }}>New series</span><button type="button" className="btn big" onClick={onClose}>Cancel</button></div>
+        <div className="row sheet-h"><span className="display grow sheet-t">New series</span><button type="button" className="btn big sheet-x" onClick={onClose}>Cancel</button></div>
         <input className="input" autoFocus style={{ height: 44, fontSize: 16 }} placeholder="Name of the new series" aria-label="Name of the new series" value={name} onChange={e => setName(e.target.value)} />
         <button type="submit" className="btn primary big" disabled={!name.trim() || busy}>Create series</button>
       </form>
