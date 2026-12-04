@@ -237,6 +237,10 @@ def test_agent_talks_to_its_own_hosted_library(tmp_path, monkeypatch):
     assert cfg["server"] == "http://127.0.0.1:8123" and cfg["password"] == "pw"
     assert "token" not in cfg and "token_id" not in cfg  # the NAS's key would be refused by the host
     assert json.loads((tmp_path / "agent.json").read_text())["server"] == "http://127.0.0.1:8123"
+    cfg.update(token="host-key", token_id=1)
+    cfg.pop("password")  # paired: the agent keeps its key, the password is gone from its config
+    m.apply_host(cfg)
+    assert cfg["token"] == "host-key" and "password" not in cfg  # kept across restarts
     cfg2 = {"id": "x", "server": "http://nas:8080", "host": False}
     m.apply_host(cfg2)
     assert cfg2["server"] == "http://nas:8080"

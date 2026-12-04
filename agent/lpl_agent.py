@@ -885,12 +885,17 @@ def apply_host(cfg: dict) -> None:
     if not cfg.get("host"):
         return
     url = host_url(cfg)
-    if cfg.get("server") != url or cfg.get("password") != cfg.get("host_password"):
+    if cfg.get("server") != url:
         cfg["server"] = url
         cfg["password"] = cfg.get("host_password", "")
         cfg.pop("token", None)
         cfg.pop("token_id", None)
         save_config(cfg)
+    elif not cfg.get("token") and cfg.get("password") != cfg.get("host_password"):
+        cfg["password"] = cfg.get("host_password", "")  # not paired yet: pairs with the host password
+        save_config(cfg)
+    # once paired, the agent keeps its own key and drops "password" (pair_if_due); host_password stays: the server
+    # it runs needs it
 
 
 def start_host_library(cfg: dict) -> bool:
