@@ -27,7 +27,7 @@ created. The link never contains the password or the login cookie.
 ### Link format
 
 ```
-intent://edit?server=<encodeURIComponent(location.origin)>&ids=<comma separated ids>&start=<id>[&series=<id>][&title=<encodeURIComponent(name)>]#Intent;scheme=lpldt;package=app.dtandroid;S.browser_fallback_url=<encodeURIComponent(location.origin + "/android-app.html")>;end
+intent://edit?server=<encodeURIComponent(location.origin)>&ids=<comma separated ids>&start=<id>[&series=<id>][&title=<encodeURIComponent(name)>]#Intent;scheme=lpldt;package=app.dtandroid.lplshell;S.browser_fallback_url=<encodeURIComponent(location.origin + "/android-app.html")>;end
 ```
 
 - `ids`: at most 200. A longer list is cut to the 200 around `start` (100 before it where possible,
@@ -40,7 +40,7 @@ intent://edit?server=<encodeURIComponent(location.origin)>&ids=<comma separated 
 Example (made-up ids, documentation address 192.0.2.10):
 
 ```
-intent://edit?server=http%3A%2F%2F192.0.2.10%3A8080&ids=12,7,31&start=7&series=4&title=Lake%20%26%20hills%2F2024#Intent;scheme=lpldt;package=app.dtandroid;S.browser_fallback_url=http%3A%2F%2F192.0.2.10%3A8080%2Fandroid-app.html;end
+intent://edit?server=http%3A%2F%2F192.0.2.10%3A8080&ids=12,7,31&start=7&series=4&title=Lake%20%26%20hills%2F2024#Intent;scheme=lpldt;package=app.dtandroid.lplshell;S.browser_fallback_url=http%3A%2F%2F192.0.2.10%3A8080%2Fandroid-app.html;end
 ```
 
 Which the app receives as `lpldt://edit?server=http%3A%2F%2F192.0.2.10%3A8080&ids=12,7,31&start=7&series=4&title=Lake%20%26%20hills%2F2024`.

@@ -135,6 +135,9 @@ export function photoActivity(agents: Pick<Agent, 'id' | 'name' | 'os' | 'state'
 
 export const PHONE_LINK_MAX = 200
 
+/** The Android app the link opens: the LightPhotoLibrary app with its darktable bridge (darktable-android P9a). */
+export const PHONE_APP_PACKAGE = 'app.dtandroid.lplshell'
+
 /** The photos a selection bar hands to the phone app: the selected ones in display order, then any selected
  *  ones not in the shown list (in the order they were selected). The first of them is the one to open. */
 export function selectionIds(list: number[], sel: number[]): number[] {
@@ -144,7 +147,9 @@ export function selectionIds(list: number[], sel: number[]): number[] {
   return [...shown, ...sel.filter((id, i) => !known.has(id) && sel.indexOf(id) === i)]
 }
 
-/** The link that opens the darktable phone app on these photos ("Edit on this phone").
+/** The link that opens the darktable phone app on these photos ("Edit on this phone"). It goes to the LightPhotoLibrary
+ *  Android app (package app.dtandroid.lplshell), which holds the bridge to darktable since darktable-android P9a and
+ *  hands the photos to the darktable app; both apps must be installed.
  *  ids: the list in display order; start: the photo to open first. More than PHONE_LINK_MAX photos:
  *  the ones around start. Never carries the password or the login cookie. */
 export function phoneEditLink(o: { origin: string; ids: number[]; start: number; series?: number | null; title?: string | null; version?: number | null }): string {
@@ -159,7 +164,7 @@ export function phoneEditLink(o: { origin: string; ids: number[]; start: number;
   if (o.series != null) q += `&series=${o.series}`
   if (o.title) q += `&title=${encodeURIComponent(o.title)}`
   const fallback = encodeURIComponent(o.origin + '/android-app.html')
-  return `intent://edit?${q}#Intent;scheme=lpldt;package=app.dtandroid;S.browser_fallback_url=${fallback};end`
+  return `intent://edit?${q}#Intent;scheme=lpldt;package=${PHONE_APP_PACKAGE};S.browser_fallback_url=${fallback};end`
 }
 
 /** Deep links: <origin>/?photo=<id> and <origin>/?series=<id>. */

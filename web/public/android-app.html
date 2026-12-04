@@ -1,13 +1,13 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Shown by "Edit on this phone" when the darktable app for Android is not installed (see docs/android-handoff.md). -->
+<!-- Shown by "Edit on this phone" when the LightPhotoLibrary app for Android (with its darktable bridge) is not installed (see docs/android-handoff.md). -->
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#18181a" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <title>darktable app not installed · LightPhotoLibrary</title>
+    <title>Phone apps not installed · LightPhotoLibrary</title>
     <style>
       :root { color-scheme: dark; }
       html, body { margin: 0; background: #18181a; color: #e2e2e4; font: 15px/1.5 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
@@ -25,12 +25,14 @@
   <body>
     <main>
       <span class="brand"><img src="/icon.svg" alt="" />LightPhotoLibrary</span>
-      <h1>The darktable app isn't on this phone</h1>
-      <p>You see this page because the darktable app did not open: it is probably not installed on this device. “Edit on this phone” opens the photos in that app, which edits them on the phone and sends the edits back to LightPhotoLibrary.</p>
+      <h1>The phone apps aren't on this phone</h1>
+      <p>You see this page because the LightPhotoLibrary app did not open: it is probably not installed on this device. “Edit on this phone” needs two apps: the <b>LightPhotoLibrary app</b>, which receives the link and keeps the photos in step with this library, and the <b>darktable app</b>, which edits them on the phone. The edits go back to LightPhotoLibrary.</p>
       <div class="card">
-        <p><b>Where to get it:</b> the app (an unofficial Android port of darktable) is published as release files. Open the newest release (its title starts with “dt-android”) and install the file <b>dt-android-arm64-v8a.apk</b> from it.</p>
+        <p><b>Where to get them:</b> both apps (an unofficial Android port of darktable and its LightPhotoLibrary app) are published as release files of the same project.</p>
+        <p>1. The newest release whose title starts with “LightPhotoLibrary shell”: install <b>lightphotolibrary-shell.apk</b>.</p>
+        <p>2. The newest release whose title starts with “dt-android”: install <b>dt-android-arm64-v8a.apk</b>.</p>
         <a class="btn" href="https://github.com/nannolo45/darktable-android/releases">darktable for Android: releases</a>
-        <p class="muted">After installing it, add this library's address and password in the app once, then tap “Edit on this phone” again.</p>
+        <p class="muted">After installing them, add this library's address and password in the LightPhotoLibrary app once, then tap “Edit on this phone” again.</p>
       </div>
       <a class="btn primary" href="/">Back to the library</a>
     </main>
