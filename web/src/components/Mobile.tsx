@@ -241,15 +241,16 @@ export function MobileApp() {
           : <WorkView />}
       </div>
       {selecting && s.sel.length > 0 && photo == null && !devices && (
-        <div className="row mselbar" style={{ padding: '8px 14px', background: '#222226', borderTop: '1px solid var(--line)' }}>
-          <span className="grow">{s.sel.length}<span className="muted"> sel.</span></span>
+        // 4 Dec: the actions take the bottom bar's place while selecting (as Android's gallery apps), full-height buttons
+        // in equal columns; the count is in the header
+        <div className="mselbar" role="toolbar" aria-label={`Actions for ${s.sel.length} selected`}>
           <button className="btn primary big" onClick={() => setSheet('edit')}>Rate & tag</button>
           {(() => { const ps = s.selPhotos, all = ps.length > 0 && ps.every(p => p.hidden)  // hide them from the library (or show them again)
             return <button className="btn big" onClick={() => s.hidePhotos(s.sel, !all)}>{all ? 'Unhide' : 'Hide'}</button> })()}
           <button className="btn big" title="Collect them to place into a series' Strip later" onClick={() => { const n = tray.add(selectionIds(s.items.map(x => x.id), s.sel)); s.toast(n ? `${n} added to the tray · open a series as Strip to place them` : 'Already in the tray') }}>Tray</button>
           {(() => { const ids = selectionIds(s.items.map(x => x.id), s.sel)  // only the selected photos
             // fix 1: the same device picker as the photo page (devices by name, the last one used preselected)
-            return <EditOnDevice ids={ids} start={ids[0]} series={list.series} title={list.title} label="darktable" /> })()}
+            return <EditOnDevice ids={ids} start={ids[0]} series={list.series} title={list.title} label="darktable" className="btn big" /> })()}
         </div>
       )}
       {(onLib || (tab === 'folders' && !devices && board == null) || (photo != null && !devices)) && (s.libCanUndo || s.libCanRedo) && !s.toastAct && (
@@ -257,14 +258,14 @@ export function MobileApp() {
         <UndoBar className="mundo" canUndo={s.libCanUndo} canRedo={s.libCanRedo} onUndo={s.libUndo} onRedo={s.libRedo} />
       )}
       {lay.tabsWhere === 'strip' && <TabsStrip onOverview={() => setTabsOpen(true)} />}
-      <nav className="mtabs">
+      {!(selecting && s.sel.length > 0 && photo == null && !devices) && <nav className="mtabs">
         {barItems.map(([k, l, on, go]) => { const sel = on && !tabsOpen
           return <button key={k} className={sel ? 'on' : ''} aria-current={sel ? 'page' : undefined} onClick={() => { setTabsOpen(false); go() }}><i />{l}</button> })}
         {lay.tabsWhere === 'bar' && (
           <button className={'mtabs-tabs' + (tabsOpen ? ' on' : '')} aria-current={tabsOpen ? 'page' : undefined} aria-label={`Tabs: ${s.tabs.length} open`}
             onClick={() => setTabsOpen(!tabsOpen)}><i /><span className="mtabs-l">Tabs<span className="mtabs-n" aria-hidden="true">{s.tabs.length}</span></span></button>
         )}
-      </nav>
+      </nav>}
       {askNode}
       {menu && <MenuSheet items={menuItems} onClose={() => setMenu(false)} footer={<VersionLine />} />}
       {settings && <SettingsDialog section={settings} onClose={() => setSettings(null)} />}

@@ -125,6 +125,11 @@ def load_config() -> dict:
     cfg.setdefault("poll_seconds", 2)
     cfg.setdefault("local_library", True)   # this PC's own library (works without the NAS), at http://localhost:<local_port>
     cfg.setdefault("local_port", 8090)
+    # "Host my library for my other devices" (no NAS: this PC serves its own folders; docs/host-from-pc.md)
+    cfg.setdefault("host", False)
+    cfg.setdefault("host_port", 8080)
+    cfg.setdefault("host_folders", [])
+    cfg.setdefault("host_password", "")
     return cfg
 
 
@@ -864,6 +869,83 @@ def start_local_library(cfg: dict) -> None:
     threading.Thread(target=serve, name="local-library", daemon=True).start()
     LOCAL["url"] = "http://localhost:%d" % port
     log.info("local library at %s", LOCAL["url"])
+
+
+# ------------------------------------------------------------------ host mode: this PC is the library (no NAS)
+HOST = {"url": "", "error": "", "addresses": []}
+
+
+def host_url(cfg: dict) -> str:
+    return "http://127.0.0.1:%d" % int(cfg.get("host_port", 8080))
+
+
+def apply_host(cfg: dict) -> None:
+    """Hosting: this agent talks to the library on this PC like to a NAS, with the host password (it gets its own
+    device key with it, as from a NAS). A key from an earlier server is dropped, it would be refused."""
+    if not cfg.get("host"):
+        return
+    url = host_url(cfg)
+    if cfg.get("server") != url:
+        cfg["server"] = url
+        cfg["password"] = cfg.get("host_password", "")
+        cfg.pop("token", None)
+        cfg.pop("token_id", None)
+        save_config(cfg)
+    elif not cfg.get("token") and cfg.get("password") != cfg.get("host_password"):
+        cfg["password"] = cfg.get("host_password", "")  # not paired yet: pairs with the host password
+        save_config(cfg)
+    # once paired, the agent keeps its own key and drops "password" (pair_if_due); host_password stays: the server
+    # it runs needs it
+
+
+def start_host_library(cfg: dict) -> bool:
+    """Run the NAS-mode server over this PC's own folders, listening on the network (a background thread).
+    Refuses without a password. Returns whether it started."""
+    if not cfg.get("host"):
+        return False
+    pw = (cfg.get("host_password") or "").strip()
+    if not pw:
+        HOST["error"] = "not hosting: a password is required (run the agent's setup)"
+        log.error(HOST["error"])
+        return False
+    port = int(cfg.get("host_port", 8080))
+    hd = data_dir() / "host-library"
+    env = _local_env(cfg, port)
+    env.update({
+        "LPL_MODE": "host", "DATA_DIR": str(hd), "PHOTO_ROOT": str(hd),  # exports land in host-library/exports
+        "HOST": "0.0.0.0", "LPL_PASSWORD": pw, "LPL_HOST_AGENT": cfg["id"], "LPL_NAS_URL": "", "LPL_NAS_PASSWORD": "",
+        "LPL_ROOTS": os.pathsep.join(cfg.get("host_folders") or []), "LPL_LOW_PRIORITY": "1", "PREVIEW_WORKERS": "2",
+        "SCAN_INTERVAL": "300", "LPL_DT_LIBRARY": "default",  # darktable's own library: the owner's usual one
+    })
+    os.environ.update(env)
+    if not getattr(sys, "frozen", False):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "server"))
+    try:
+        import uvicorn
+        from lpl import hosting, main as lpl_main
+        hosting.check_bind(env["HOST"], pw)
+        app = lpl_main.create_app()
+    except BaseException as e:
+        HOST["error"] = "library on this PC not available: %s" % e
+        log.warning(HOST["error"])
+        return False
+
+    def serve():
+        try:
+            server = uvicorn.Server(uvicorn.Config(app, host=env["HOST"], port=port, log_level="warning", log_config=None))
+            server.run()
+        except BaseException as e:  # e.g. port in use
+            HOST.update(url="", error="library on this PC stopped: %s" % e)
+            log.warning(HOST["error"])
+    threading.Thread(target=serve, name="host-library", daemon=True).start()
+    HOST["url"] = "http://localhost:%d" % port
+    try:
+        HOST["addresses"] = [a["url"] for a in hosting.addresses(port)]
+    except Exception:
+        HOST["addresses"] = []
+    log.info("hosting the library on all interfaces, port %d; other devices use: %s", port,
+             ", ".join(HOST["addresses"]) or "(no network address found)")
+    return True
 
 
 # ------------------------------------------------------------------ shared styles, presets and module layouts (R11)
@@ -1613,7 +1695,7 @@ class Agent:
         return {"working_set": ws, "darktable_running": running, "bridge_alive": bridge_alive(),
                 "bridge_status": bridge_status(running), "version": VERSION, "message": self.message,
                 "agent_started": AGENT_STARTED,
-                "local_url": LOCAL["url"], "local_error": LOCAL["error"],
+                "local_url": LOCAL["url"] or HOST["url"], "local_error": LOCAL["error"] or HOST["error"],
                 **({"shared_update": self.shared.update} if self.shared.active() else {}),
                 **({"luts": self.luts.status} if self.luts.active() and self.luts.status else {}),
                 **({"render_unavailable": render_unavailable(self.cfg)} if not self.renderer.available() else {}),
@@ -2453,7 +2535,10 @@ class Agent:
         self.recover()
         threading.Thread(target=self.worker, daemon=True).start()
         if not once:
-            start_local_library(self.cfg)
+            if self.cfg.get("host"):
+                start_host_library(self.cfg)  # replaces the local library: this PC's library is the hosted one
+            else:
+                start_local_library(self.cfg)
         log.info("agent %s (%s) talking to %s", self.cfg["name"], self.cfg["id"], self.srv.base)
         backoff = self.cfg.get("poll_seconds", 2)
         while not self.quit.is_set():
@@ -2523,11 +2608,14 @@ def normalize_server(v: str) -> str:
 
 def setup(cfg: dict) -> None:
     print("LightPhotoLibrary agent setup\n")
-    v = input("Server address, e.g. http://192.168.1.50:8080 [%s]: " % cfg["server"]).strip()
+    host_setup(cfg)
+    if cfg.get("host"):
+        apply_host(cfg)
+    v = "" if cfg.get("host") else input("Server address, e.g. http://192.168.1.50:8080 [%s]: " % cfg["server"]).strip()
     if v:
         cfg["server"] = normalize_server(v)
         print("Using %s" % cfg["server"])
-    v = input("Password (empty if none) [%s]: " % ("*****" if cfg.get("password") or cfg.get("token") else "")).strip()
+    v = "" if cfg.get("host") else input("Password (empty if none) [%s]: " % ("*****" if cfg.get("password") or cfg.get("token") else "")).strip()
     if v:
         cfg["password"] = v
         cfg.pop("token", None)  # a new password: the agent gets a new key of its own with it at its next start
@@ -2535,7 +2623,7 @@ def setup(cfg: dict) -> None:
     v = input("Name of this PC [%s]: " % cfg["name"]).strip()
     if v:
         cfg["name"] = v
-    v = input("Also run a local library on this PC, for photos you keep or edit here (works without the NAS)? [%s]: "
+    v = "" if cfg.get("host") else input("Also run a local library on this PC, for photos you keep or edit here (works without the NAS)? [%s]: "
               % ("Y/n" if cfg.get("local_library", True) else "y/N")).strip().lower()
     if v:
         cfg["local_library"] = v.startswith("y")
@@ -2543,17 +2631,26 @@ def setup(cfg: dict) -> None:
     v = input("darktable program [%s]: " % (found or "not found")).strip().strip('"')
     cfg["darktable"] = v or found
     save_config(cfg)
+    if cfg.get("host"):
+        print("\nThis PC hosts the library. On this PC open http://localhost:%d; the phone and other PCs use the "
+              "addresses in LightPhotoLibrary's Settings > Devices & library (shown once the agent runs)."
+              % int(cfg["host_port"]))
     try:
+        if cfg.get("host"):
+            raise RuntimeError("skip")  # the library starts with the agent, not during setup
         st = Server(cfg).json("GET", "/api/status")
         print("\nConnected: %s photos in the library." % st.get("photos"))
     except Exception as e:
         msg = str(e)
-        if "CERTIFICATE" in msg or "SSL" in msg:
+        if msg == "skip":
+            msg = ""
+        elif "CERTIFICATE" in msg or "SSL" in msg:
             msg = ("that address answered with HTTPS, so it is probably the NAS's own admin page, not LightPhotoLibrary. "
                    "LightPhotoLibrary listens on port 8080: use http://<nas-address>:8080")
         elif "refused" in msg.lower() or "timed out" in msg.lower():
             msg += " - is the LightPhotoLibrary container running? Try the address in a browser."
-        print("\nCould not reach the server: %s\nRun the setup again, or fix the address in %s" % (msg, config_path()))
+        if msg:
+            print("\nCould not reach the server: %s\nRun the setup again, or fix the address in %s" % (msg, config_path()))
     try:
         conf = install_bridge(cfg)
         print("darktable bridge script installed in %s" % conf)
@@ -2561,9 +2658,45 @@ def setup(cfg: dict) -> None:
         print("'lightphotolibrary' > start 'lpl_bridge' (only once, it is remembered).")
     except Exception as e:
         print("Could not install the bridge script: %s" % e)
-    if cfg.get("local_library", True):
+    if cfg.get("local_library", True) and not cfg.get("host"):
         print("\nLocal library: open http://localhost:%s on this PC once the agent runs." % cfg.get("local_port", 8090))
     print("\nSaved to %s" % config_path())
+
+
+def default_pictures() -> str:
+    p = Path.home() / "Pictures"
+    return str(p) if p.is_dir() else ""
+
+
+def host_setup(cfg: dict) -> None:
+    """Ask once: does this PC host its library for the other devices (no NAS)? Off by default."""
+    v = input("Host my library for my other devices (phone, laptop) - for a PC without a NAS? [%s]: "
+              % ("Y/n" if cfg.get("host") else "y/N")).strip().lower()
+    if v:
+        cfg["host"] = v.startswith("y")
+    if not cfg.get("host"):
+        return
+    cur = os.pathsep.join(cfg.get("host_folders") or []) or default_pictures()
+    while True:
+        v = input("Photo folders, separated by %s [%s]: " % ("';'" if IS_WIN else "':'", cur)).strip().strip('"')
+        folders = [f.strip().strip('"') for f in (v or cur).split(os.pathsep) if f.strip()]
+        missing = [f for f in folders if not Path(f).expanduser().is_dir()]
+        if folders and not missing:
+            cfg["host_folders"] = [str(Path(f).expanduser().resolve()) for f in folders]
+            break
+        print("Not found: %s" % (", ".join(missing) or "no folder given"))
+    while True:  # never on the network without a password
+        import getpass
+        v = getpass.getpass("Password for the other devices (required)%s: " % (" [keep]" if cfg.get("host_password") else "")).strip()
+        if v or cfg.get("host_password"):
+            if v:
+                cfg["host_password"] = v
+            break
+        print("A password is required: anyone on your network could see your photos otherwise.")
+    v = input("Port [%s]: " % cfg.get("host_port", 8080)).strip()
+    if v.isdigit():
+        cfg["host_port"] = int(v)
+    cfg["local_library"] = False  # the hosted library is this PC's library
 
 
 def selftest(cfg: dict) -> int:
@@ -2632,6 +2765,7 @@ def main():
     cfg = load_config()
     if a.server:
         cfg["server"] = a.server
+    apply_host(cfg)
     if not config_path().is_file():
         save_config(cfg)
     if a.setup:
@@ -2643,7 +2777,7 @@ def main():
     if a.selftest:
         sys.exit(selftest(cfg))
     if a.status:
-        print(json.dumps({"config": {k: v for k, v in cfg.items() if k not in ("password", "token")}, "config_file": str(config_path()),
+        print(json.dumps({"config": {k: v for k, v in cfg.items() if k not in ("password", "token", "host_password")}, "config_file": str(config_path()),
                           "data": str(data_dir()), "darktable": cfg.get("darktable") or find_darktable(),
                           "state": Agent(cfg).state()}, indent=2))
         return

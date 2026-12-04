@@ -296,6 +296,8 @@ def observe_scan(pid: int, x: dict, version: int = 0) -> Optional[int]:
         set_baseline(pid, hist, mtime, version)  # rating, labels, tags or LPL's own write: not an edit
         return None
     # a local library (LPL on a PC) has no agents: darktable on that PC edits the photos where they are
+    if config.host and config.host_agent:  # a hosting PC: darktable on it edits in place, shown as that device's edit
+        return record(pid, hist, base["history"], "agent", config.host_agent, ts=mtime, mtime=mtime, version=version)
     return record(pid, hist, base["history"], "local" if config.local else "outside", ts=mtime, mtime=mtime, version=version)
 
 

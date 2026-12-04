@@ -231,7 +231,7 @@ export async function call<T>(method: string, url: string, body?: unknown): Prom
 export const api = {
   auth: () => call<{ required: boolean; ok: boolean }>('GET', '/api/auth'),
   login: (password: string) => call<{ ok: boolean }>('POST', '/api/login', { password }),
-  status: () => call<{ photos: number; scan: any; agents: Agent[]; server_time: number; version: string; mode: 'nas' | 'local'; nas_url: string | null }>('GET', '/api/status'),
+  status: () => call<{ photos: number; scan: any; agents: Agent[]; server_time: number; version: string; mode: 'nas' | 'local' | 'host'; nas_url: string | null; host_agent?: string | null }>('GET', '/api/status'),
   libraryFolders: () => call<{ folders: { name: string; path: string; online: boolean; count: number }[] }>('GET', '/api/library/folders'),
   libraryAdd: (path: string) => call<{ name: string }>('POST', '/api/library/folders', { path }),
   libraryRemove: (name: string) => call<{ removed: number }>('POST', '/api/library/folders/remove', { name }),

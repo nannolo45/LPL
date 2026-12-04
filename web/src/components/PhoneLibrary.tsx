@@ -12,6 +12,7 @@ import { aspectOf, clampPerRow, clampTiles, clampZoom, TILES_PER_ROW, filterLabe
 import { getPhoneLayout, getPhoneTab, setPhoneLayout, setPhoneTab, usePhoneLayout, usePhoneTab } from '../phonestate'
 import { phoneTabKey } from '../phonetabs'
 import { gesture } from '../gestures'
+import { dragModeFor, DragMode, dragRange, edgeSpeed } from '../dragselect'
 
 const getPhoneLayoutOwn = () => getPhoneLayout().tabRemembers
 
@@ -174,15 +175,79 @@ function Marks({ p, show }: { p: Photo; show: Shows }) {
   )
 }
 
-/** A photo's button: tap opens it (or toggles it while selecting), a long press starts selecting with it. */
-function usePress(selecting: boolean, onOpen: (p: Photo) => void, onLong: (p: Photo) => void) {
+/** A photo's button: tap opens it (or toggles it while selecting), a long press starts selecting with it. With the
+ *  long press set to "Select (drag to select more)" (the phone's default), keeping the finger down and dragging over
+ *  other photos selects the range from the first one (docs/phone-drag-select.md, src/dragselect.ts). */
+function usePress(selecting: boolean, onOpen: (p: Photo) => void, onLong: (p: Photo) => void, box: React.RefObject<HTMLDivElement>) {
   const s = useStore()
   const timer = useRef<number>(0), longed = useRef(false), at = useRef<[number, number]>([0, 0])
   const selSet = new Set(s.sel)
+  const now = useRef({ selecting, sel: s.sel, setSel: s.setSel }); now.current = { selecting, sel: s.sel, setSel: s.setSel }
+  // the drag in progress: the order shown, the selection when it started, its first photo, add or take out
+  const drag = useRef<{ order: number[]; base: number[]; start: number; cur: number; mode: DragMode; x: number; y: number; raf: number } | null>(null)
+  const endDrag = () => { const d = drag.current; if (d) { cancelAnimationFrame(d.raf); drag.current = null } }
+  // the photo under the finger joins the range
+  const track = (x: number, y: number) => {
+    const d = drag.current
+    if (!d) return
+    d.x = x; d.y = y
+    const el = document.elementFromPoint(x, y)?.closest('[data-pid]') as HTMLElement | null
+    const id = el ? Number(el.dataset.pid) : NaN
+    if (!Number.isFinite(id) || id === d.cur || !d.order.includes(id)) return
+    d.cur = id
+    now.current.setSel(dragRange(d.order, d.base, d.start, id, d.mode))
+  }
+  // near the top or bottom edge the grid scrolls by itself, and the photos coming in join the range
+  const scrollLoop = () => {
+    const d = drag.current, el = box.current
+    if (!d || !el) return
+    const r = el.getBoundingClientRect(), v = edgeSpeed(d.y, r.top, r.bottom)
+    if (v) { el.scrollTop += v; track(d.x, d.y) }
+    d.raf = requestAnimationFrame(scrollLoop)
+  }
+  const startDrag = (p: Photo) => {
+    const el = box.current
+    if (!el) return
+    const order = Array.from(el.querySelectorAll<HTMLElement>('[data-pid]')).map(n => Number(n.dataset.pid))
+    const { selecting: on, sel } = now.current
+    const base = on ? sel : [], mode = dragModeFor(on, sel, p.id)
+    onLong(p)  // selecting starts (the header shows "n selected")
+    now.current.setSel(dragRange(order, base, p.id, p.id, mode))
+    drag.current = { order, base, start: p.id, cur: p.id, mode, x: at.current[0], y: at.current[1], raf: 0 }
+    drag.current.raf = requestAnimationFrame(scrollLoop)
+    try { navigator.vibrate?.(12) } catch { /* ignore */ }
+  }
+  // while dragging, the finger does not scroll the grid; lifting it (or a second finger) ends the drag
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const tmove = (e: TouchEvent) => {
+      if (!drag.current) return
+      if (e.touches.length > 1) { endDrag(); return }
+      if (e.cancelable) e.preventDefault()
+      track(e.touches[0].clientX, e.touches[0].clientY)
+    }
+    const tstart = (e: TouchEvent) => { if (e.touches.length > 1) { window.clearTimeout(timer.current); endDrag() } }
+    const pmove = (e: PointerEvent) => { if (drag.current && e.pointerType !== 'touch') track(e.clientX, e.clientY) }
+    const up = () => endDrag()
+    el.addEventListener('touchmove', tmove, { passive: false })
+    el.addEventListener('touchstart', tstart, { passive: true })
+    window.addEventListener('pointermove', pmove)
+    window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up)
+    window.addEventListener('touchend', up); window.addEventListener('touchcancel', up)
+    return () => {
+      endDrag()
+      el.removeEventListener('touchmove', tmove); el.removeEventListener('touchstart', tstart)
+      window.removeEventListener('pointermove', pmove)
+      window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up)
+      window.removeEventListener('touchend', up); window.removeEventListener('touchcancel', up)
+    }
+  }, [])
   // what a tap and a long press do: Settings › Gestures (src/gestures.ts)
   const act = (g: string, p: Photo) => {
     if (g === 'open') onOpen(p)
     else if (g === 'select') onLong(p)
+    else if (g === 'dragselect') startDrag(p)
     else if (g === 'fullscreen') { const k = s.items.findIndex(x => x.id === p.id); if (k >= 0) s.setFullscreen({ list: s.items, index: k }) }
   }
   return (p: Photo) => ({
@@ -251,9 +316,9 @@ export function PhonePhotos({ pg, selecting, onOpen, onLong, seriesName }: {
   const groups = by === 'sort' ? (canGroup ? sortGroups : [{ label: '', items: s.items }]) : by === 'none' ? [{ label: '', items: s.items }] : groupPhotos(s.items, by, seriesName)
   const showHead = by === 'sort' ? canGroup : by !== 'none'
   const show = L.page.show
-  const press = usePress(selecting, onOpen, onLong)
   useReveal()
   const resume = useScrollResume('phone')  // the photo page takes the grid's place: back from it, resume
+  const press = usePress(selecting, onOpen, onLong, resume.ref)
   const width = useWidth(resume.ref)
   const gridType = !isListType(L.layout)
   usePinch(resume.ref, L.perRow, L.setPerRow, gridType)
@@ -340,7 +405,7 @@ export function PhonePhotos({ pg, selecting, onOpen, onLong, seriesName }: {
         {!s.loading && !s.items.length && <div className="muted" style={{ padding: 30, textAlign: 'center' }}>No photos match.</div>}
         <div id="m-sentinel" style={{ height: 1 }} />
       </div>
-      {gridType && <PerRowControl perRow={L.perRow} setPerRow={L.setPerRow} max={L.max} />}
+      {gridType && !selecting && <PerRowControl perRow={L.perRow} setPerRow={L.setPerRow} max={L.max} />}
     </div>
   )
 }

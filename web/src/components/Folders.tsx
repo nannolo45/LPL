@@ -157,7 +157,7 @@ export function FoldersView({ tiles: tl, find }: { tiles?: { perRow: number; inf
   return (
     <div className="scroll" ref={scroller} onScroll={e => { if (e.target === e.currentTarget) folderScroll.set(fkey + '\n' + cur, scrolled()) }}>
       <div className="row wrap" style={{ marginBottom: 16, padding: s.isMobile ? '0 14px' : 0 }}>
-        <button className="btn ghost" onClick={() => setCur('')}>{s.isLocal ? 'This PC' : 'NAS'}</button>
+        <button className="btn ghost" onClick={() => setCur('')}>{s.isLocal ? 'This PC' : s.status?.mode === 'host' ? 'Library' : 'NAS'}</button>
         {crumbs.map((c, i) => (
           <span key={i} className="row" style={{ gap: 4 }}>
             <span className="muted">›</span>

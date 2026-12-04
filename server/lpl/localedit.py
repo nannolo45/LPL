@@ -51,7 +51,8 @@ def _darktable_cmd():
 
 def _launch(image: Path) -> None:
     lib = config.dt_library or str(config.data_dir / "darktable-library.db")
-    cmd = _darktable_cmd() + ["--library", lib, str(image)]
+    # "default": darktable's own library (host mode: the PC's owner edits his photos there anyway)
+    cmd = _darktable_cmd() + ([] if lib == "default" else ["--library", lib]) + [str(image)]
     log.info("starting darktable: %s", cmd)
     kw = {"creationflags": 0x00000008 | 0x00000200} if IS_WIN else {"start_new_session": True}
     subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, **kw)
