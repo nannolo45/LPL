@@ -27,7 +27,9 @@ RUN apt-get update \
 WORKDIR /app
 COPY server/requirements.txt ./
 # rawpy gives fast previews from RAW files; if no wheel exists for this CPU, exiftool is used instead
-RUN pip install --no-cache-dir fastapi uvicorn pillow lxml numpy \
+# 4 Dec 2026: pinned. An unpinned rebuild pulled a FastAPI release whose telemetry crashed every request
+# (opentelemetry-api 1.46 vs fastapi telemetry: TypeError in get_logger): versions that the server tests pass with
+RUN pip install --no-cache-dir fastapi==0.165.1 starlette==1.7.0 uvicorn==0.54.0 pillow==13.0.0 lxml==6.1.3 numpy==2.5.3 segno==1.6.6 opentelemetry-api==1.45.0 \
  && (pip install --no-cache-dir rawpy || echo "rawpy unavailable on this platform, using exiftool for previews")
 COPY server/lpl ./lpl
 # the build, also in a file: a NAS app that recreates the container from a new image may keep the old container's
