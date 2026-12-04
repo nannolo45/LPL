@@ -15,7 +15,7 @@ Branch `phone-gestures-9`.
     frame (select it / zoom to it / deselect / nothing); a double tap on a frame's name (rename / zoom / nothing).
   - Strip (phone): a photo's tap (select / full screen / nothing) and double tap (full screen / darktable / nothing).
   - Library (phone): a photo's tap (open the photo page / select / full screen) and long press (select / open / full
-    screen / nothing).
+    screen / nothing). Since 4 Dec also "Select (drag to select more)", the new phone default: docs/phone-drag-select.md.
   - Folders (phone): a folder's tap (open / select).
   - Not configurable (yet): long presses that pick things up to drag (board, strip), a lane header's taps.
 

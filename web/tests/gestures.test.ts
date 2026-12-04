@@ -11,6 +11,8 @@ test('defaults: the phone double-taps the empty board for a rectangle, a compute
   assert.equal(gestureIn({}, 'board.inside.double', true), 'rect')   // inside a frame too: a rectangle picks its photos
   assert.equal(gestureIn({}, 'board.inside.long', true), 'rect')
   assert.equal(gestureIn({}, 'unknown.key', true), 'nothing')
+  assert.equal(gestureIn({}, 'library.photo.long', true), 'dragselect')   // drag to select (docs/phone-drag-select.md)
+  assert.equal(gestureIn({ 'library.photo.long': 'select' }, 'library.photo.long', true), 'select')  // the old choice stays
 })
 
 test('stored choices: only known gestures with one of their own options', () => {
