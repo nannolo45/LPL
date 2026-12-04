@@ -120,6 +120,14 @@ The Windows agent also runs a library on the PC itself, at **http://localhost:80
 
 Folders you never send simply stay PC-only. Removing a folder from the library doesn't touch the files.
 
+## 5. No NAS? Host from a PC
+
+A Windows or Linux PC can be the library for the phone and other PCs, with no NAS and no Docker: in the agent's setup
+answer **y** to "Host my library for my other devices", pick the photo folders and a password (required). The PC then
+serves LPL on port 8080 (all network connections, password only) and darktable on it edits the originals in place;
+the phone, the darktable Android app and other PCs use it like a NAS while the PC is on. Addresses and QR codes:
+Settings › Devices & library. Technical notes and a step-by-step guide: [docs/host-from-pc.md](docs/host-from-pc.md).
+
 ## Troubleshooting
 - Agent log: `%LOCALAPPDATA%\LightPhotoLibrary\agent.log` (Windows), `~/.local/share/lightphotolibrary/agent.log` (Linux). `python lpl_agent.py --status` shows the setup.
 - "bridge script not seen": the agent can still start darktable, but can't send photos to an already-open darktable on Windows. Run `lpl_agent.py --install-bridge` and restart darktable. darktable's own log shows lines starting with `[lpl]`.
