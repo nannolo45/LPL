@@ -561,3 +561,28 @@ def test_jobs_from_before_the_update_still_work(c):
 
 def test_online_limit_is_the_one_the_api_uses():
     assert api.AGENT_ONLINE_SECONDS == 15
+
+
+def test_a_batch_stopped_on_the_phone_is_cancelled_when_the_phone_runs_it_again(c):
+    # 4 Dec: the phone stopped a batch itself (cancel stays 0 here), then after an app update ran it again
+    beat(c, PHONE)
+    j = send(c, [1, 2, 3], PHONE["id"])
+    beat(c, PHONE)
+    beat(c, PHONE, [rep(j, "stopped", arrived=[1])])
+    assert job_status(j) == "stopped"
+    a = beat(c, PHONE, [rep(j, "running", arrived=[1], photo=2, bytes=10)])
+    assert j in a["cancel"]["jobs"]
+    assert a["jobs"] == []
+
+
+def test_an_ended_transfer_is_never_handed_out_again(c, monkeypatch):
+    monkeypatch.setattr(config, "job_retry_seconds", 1)
+    beat(c, PHONE)
+    j = send(c, [1, 2], PHONE["id"])
+    beat(c, PHONE)
+    with db.write_lock:  # the transfer ended, but the job row was left as taken (a lost /done) and long ago
+        db.conn().execute("UPDATE transfers SET state='stopped' WHERE job_id=?", (j,))
+        db.conn().execute("UPDATE jobs SET status='taken', taken=taken-3600 WHERE id=?", (j,))
+        db.conn().commit()
+    assert [x["id"] for x in beat(c, PHONE)["jobs"]] == []
+    assert job_status(j) == "stopped"
