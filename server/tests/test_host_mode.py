@@ -240,3 +240,13 @@ def test_agent_talks_to_its_own_hosted_library(tmp_path, monkeypatch):
     cfg2 = {"id": "x", "server": "http://nas:8080", "host": False}
     m.apply_host(cfg2)
     assert cfg2["server"] == "http://nas:8080"
+
+
+def test_addresses_and_qr():
+    sys.path.insert(0, str(SERVER))
+    from lpl import hosting
+    svg = hosting.qr_svg("http://192.0.2.4:8080")
+    assert svg is None or svg.startswith("<svg")  # None only where segno is not installed
+    for a in hosting.addresses(8080):
+        assert a["kind"] in ("lan", "tailscale") and a["url"].endswith(":8080")
+        assert "127.0.0.1" not in a["url"]

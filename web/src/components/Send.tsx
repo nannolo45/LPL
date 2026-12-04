@@ -5,7 +5,7 @@ import { fmtMonth } from '../fields'
 
 const mb = (b: number) => (b > 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b > 1e6 ? `${Math.round(b / 1e6)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`)
 
-function FolderPicker({ onPick, onClose }: { onPick: (p: string) => void; onClose: () => void }) {
+export function FolderPicker({ onPick, onClose }: { onPick: (p: string) => void; onClose: () => void }) {
   const [cur, setCur] = useState<{ path: string; parent: string | null; dirs: string[] } | null>(null)
   const [err, setErr] = useState('')
   const go = (p: string) => api.fsList(p).then(r => { setCur(r); setErr('') }).catch(e => setErr(e.message))

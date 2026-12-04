@@ -11,6 +11,7 @@ import { ago } from '../transfer'
 import { devicesApi, refreshStatus } from '../devicesApi'
 import { setSetting, Settings, useSettings } from '../settings'
 import { Chevron } from './DevicesBits'
+import { HostSettings } from './HostSettings'
 
 function Switch({ k, label, help }: { k: 'devicesAutoOpen' | 'devicesEtaInBar' | 'devicesAutoMerge'; label: string; help: string }) {
   const st: Settings = useSettings()
@@ -132,6 +133,7 @@ export function DevicesSettings() {
   const scan = s.status?.scan
   return (
     <div className="col" style={{ gap: 4 }}>
+      {s.status?.mode === 'host' && <HostSettings />}
       {!s.isLocal && <>
         <span className="caps">When photos are sent to a device</span>
         <Switch k="devicesAutoOpen" label="Open photos in darktable when they have arrived"
@@ -146,7 +148,7 @@ export function DevicesSettings() {
         {s.agents.length ? s.agents.map(a => <DeviceDetails key={a.id} a={a} now={now} />)
           : <span className="small muted" style={{ padding: '6px 0' }}>No device has connected yet.</span>}
       </>}
-      <span className="caps" style={{ marginTop: 10 }}>{s.isLocal ? 'Library on this PC' : 'Library on the NAS'}</span>
+      <span className="caps" style={{ marginTop: 10 }}>{s.isLocal ? 'Library on this PC' : s.status?.mode === 'host' ? 'Library on the hosting PC' : 'Library on the NAS'}</span>
       <div className="small soft" style={{ padding: '6px 0' }}>{s.status?.photos?.toLocaleString() ?? '…'} photos indexed · scanner {scan?.state || '…'}{scan?.phase ? ` (${scan.phase} ${scan.done}/${scan.total})` : ''} · previews pending {scan?.previews_pending ?? 0}</div>
       {scan?.error && <div className="small" style={{ color: '#ff8b8e' }}>{scan.error}</div>}
       <div className="row wrap">

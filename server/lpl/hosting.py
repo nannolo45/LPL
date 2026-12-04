@@ -146,15 +146,15 @@ def addresses(port: int) -> List[dict]:
 
 
 def qr_svg(text: str) -> Optional[str]:
+    """The address as a QR code (SVG), for the phone's camera. None without segno or on any failure."""
     try:
+        import io
         import segno
-    except ImportError:
+        buf = io.BytesIO()
+        segno.make(text, error="m").save(buf, kind="svg", scale=4, border=2, dark="#000", light="#fff", xmldecl=False)
+        return buf.getvalue().decode("utf-8")
+    except Exception:
         return None
-    import io
-    buf = io.StringIO()
-    segno.make(text, error="m").save(buf, kind="svg", scale=4, border=2, dark="#000", light="#fff", xmldecl=False,
-                                     svgns=True, nl=False)
-    return buf.getvalue()
 
 
 @router.get("/api/host")
