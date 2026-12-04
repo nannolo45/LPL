@@ -1,7 +1,8 @@
-fastapi>=0.110
+fastapi==0.165.1  # pinned 4 Dec 2026 with opentelemetry-api below
+opentelemetry-api==1.45.0  # 1.46.0 breaks fastapi 0.165 telemetry: every request answered 500 (4 Dec 2026)
 # FileResponse answers Range requests (resumable downloads of originals) from 0.39; 1.0 fixed the 416 Content-Range header
-starlette>=1.0
-uvicorn>=0.29
+starlette==1.7.0
+uvicorn==0.54.0
 pillow>=10.3
 lxml>=5.2
 rawpy>=0.21
