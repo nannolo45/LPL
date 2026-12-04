@@ -59,9 +59,9 @@ export function SettingsDialog({ onClose, section = 'board' }: { onClose: () => 
       <div className="backdrop" onClick={onClose} />
       <div className={s.isMobile ? 'sheet' : 'dialog settings'} role="dialog" aria-label="Settings">
         {s.isMobile && <span className="grab" />}
-        <div className="row">
-          <span className="display grow" style={{ fontSize: 19 }}>Settings</span>
-          <button className="btn" onClick={onClose}>Close</button>
+        <div className={'row' + (s.isMobile ? ' sheet-h' : '')}>
+          <span className="display grow sheet-t" style={s.isMobile ? undefined : { fontSize: 19 }}>Settings</span>
+          <button className={'btn' + (s.isMobile ? ' big sheet-x' : '')} onClick={onClose}>Close</button>
         </div>
         <InstallRow />
         <div className="settings-body">

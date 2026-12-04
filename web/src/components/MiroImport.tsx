@@ -76,7 +76,7 @@ export function MiroImport({ onClose, onDone }: { onClose: () => void; onDone: (
       <form className={(s.isMobile ? 'sheet' : 'dialog') + ' mirodlg'} role="dialog" aria-label="Import from Miro"
         onSubmit={e => { e.preventDefault(); if (busy) return; if (p) make(); else if (url.trim() && (hasToken || token.trim())) read() }}>
         {s.isMobile && <span className="grab" />}
-        <span className="display" style={{ fontSize: 19, fontWeight: 500 }}>Import from Miro</span>
+        <span className={'display' + (s.isMobile ? ' sheet-t' : '')} style={s.isMobile ? undefined : { fontSize: 19, fontWeight: 500 }}>Import from Miro</span>
         {!p && !run && <>
           <span className="soft" style={{ lineHeight: 1.5 }}>A new series laid out like the Miro board: frames stay frames (also inside each other), sticky notes become notes and connectors arrows. Nothing on Miro changes.</span>
           <label className="col" style={{ gap: 4 }}><span className="small muted">Board link</span>

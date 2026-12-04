@@ -1128,3 +1128,136 @@ section.lane[data-hot="frame"] .lane-h::after { content: "Into this frame"; }
 /* 4 Dec: a long press on a photo must not start the browser's image drag or callout (it cancelled drag-to-select) */
 .mphotos [data-pid] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .mphotos [data-pid] img { -webkit-user-drag: none; user-drag: none; pointer-events: none; }
+
+/* ==== phone UI scale (docs/phone-ui-consistency.md). Everything below applies under body.phone-ui, which only the
+   phone layout (MobileApp) sets: the desktop never sees these rules. Equal things look equal:
+   - type: page title 24 (30 with the "large" header), sheet/section title 17, body 15, secondary 13, caption 12;
+   - controls: every action button 44 tall, 15 px; a compact 36 only for chips and inline buttons inside a line of text;
+     icon buttons 44 x 44; segmented controls 44 tall; floating pills 48 tall (44 buttons inside);
+   - list rows 52; radius 6 (marks) / 10 (buttons, inputs, cards) / 16 (sheets) / full (chips, floating pills);
+   - spacing 4 / 8 / 12 / 16 / 24; the page gutter is 16. */
+body.phone-ui {
+  --fs-title: 24px; --fs-title-l: 30px; --fs-section: 17px; --fs-body: 15px; --fs-secondary: 13px; --fs-caption: 12px;
+  --h-btn: 44px; --h-compact: 36px; --h-row: 52px; --h-float: 48px;
+  --r-mark: 6px; --r-ctl: 10px; --r-sheet: 16px; --r-full: 999px;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --gutter: 16px;
+  font-size: var(--fs-body);
+}
+/* text */
+.phone-ui .small { font-size: var(--fs-secondary); line-height: 1.4; }
+.phone-ui .tiny, .phone-ui .caps { font-size: var(--fs-caption); }
+/* buttons: one height, one font, one radius */
+.phone-ui .btn { min-height: var(--h-btn); padding: 0 var(--sp-4); border-radius: var(--r-ctl); font-size: var(--fs-body); display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2); }
+.phone-ui .btn.big { height: auto; min-height: var(--h-btn); font-size: var(--fs-body); border-radius: var(--r-ctl); }
+.phone-ui .btn.primary { font-weight: 600; }
+.phone-ui .sheet .row > .btn, .phone-ui .btn.dir { white-space: nowrap; }
+.phone-ui .btn.dir { padding: 0 var(--sp-3); }
+.phone-ui .btn.compact, .phone-ui .renderbar .btn.tiny { min-height: var(--h-compact); padding: 0 var(--sp-3); font-size: var(--fs-secondary); }
+.phone-ui .btn.stop, .phone-ui .btn.stop.small, .phone-ui .btn.stop.big, .phone-ui .xferbox.compact .btn.stop { height: auto; min-height: var(--h-btn); padding: 0 var(--sp-4); font-size: var(--fs-body); }
+.phone-ui .dev-open { height: var(--h-btn); font-size: var(--fs-body); border-radius: var(--r-ctl); }
+.phone-ui .iconbtn, .phone-ui .sv-head.phone .sv-more, .phone-ui .sv-head.phone .sv-findbtn { width: var(--h-btn); height: var(--h-btn); min-width: var(--h-btn); padding: 0; border-radius: var(--r-ctl); }
+.phone-ui .input, .phone-ui select.input { min-height: var(--h-btn); padding: 0 var(--sp-3); border-radius: var(--r-ctl); font-size: 16px; }  /* 16 px: no zoom on focus */
+.phone-ui textarea.input { padding: var(--sp-2) var(--sp-3); }
+.phone-ui .linkbtn { min-height: var(--h-btn); display: inline-flex; align-items: center; font-size: var(--fs-body); }
+/* chips and pills: one style, compact */
+.phone-ui .chip { min-height: var(--h-compact); padding: 0 var(--sp-3); border-radius: var(--r-full); font-size: var(--fs-secondary); display: inline-flex; align-items: center; }
+/* segmented controls (grid/list, Board/Strip, On/Off, settings sections): 44 tall */
+.phone-ui :is(.seg, .mswitch, .sv-seg) { padding: 1px; gap: 2px; border-radius: var(--r-ctl); }
+.phone-ui :is(.seg, .mswitch, .sv-seg) button { min-height: 40px; height: 40px; padding: 0 var(--sp-3); border-radius: 8px; font-size: var(--fs-body); }
+.phone-ui .mswitch button { width: 44px; padding: 0; }
+/* page header: the same on every page */
+.phone-ui .mhead { gap: var(--sp-1); padding: calc(var(--sp-2) + env(safe-area-inset-top)) var(--sp-2) var(--sp-2) var(--gutter); min-height: 60px; }
+.phone-ui .mhead:has(> .iconbtn:first-child) { padding-left: var(--sp-1); }
+.phone-ui .mhead .display, .phone-ui .mhead-t .display { font-size: var(--fs-title); font-weight: 500; line-height: 1.2; }
+.phone-ui .mhead.large .mhead-t .display { font-size: var(--fs-title-l); font-weight: 600; }
+.phone-ui .mhead-sub { font-size: var(--fs-secondary); line-height: 1.35; gap: var(--sp-1); }
+.phone-ui .mhead-tab-k { margin-right: var(--sp-1); padding: 0; background: none; border-radius: 0; font-size: var(--fs-secondary); line-height: inherit; letter-spacing: 0; text-transform: none; vertical-align: baseline; color: var(--muted); }
+.phone-ui .mhead-tab-k::after { content: ":"; }
+.phone-ui .mhead > .btn.big { min-width: var(--h-btn); padding: 0 var(--sp-3); }
+.phone-ui .mtitle-chev { width: 28px; height: 28px; }
+/* view bar and the selection header: one 44 row each, so switching between them does not move the photos */
+.phone-ui .mview { gap: var(--sp-2); padding: 0 var(--gutter) var(--sp-2); min-height: 52px; }
+.phone-ui .mview > .iconbtn:first-child { margin-left: calc(var(--sp-2) - var(--gutter)); }
+.phone-ui .mview .pill { height: var(--h-btn); padding: 0 var(--sp-3); border-radius: var(--r-ctl); font-size: var(--fs-secondary); }
+.phone-ui .mview > .grow { font-size: var(--fs-body); }
+.phone-ui .msearch { padding: 0 var(--sp-2) var(--sp-2) var(--gutter); }
+.phone-ui .msearch .input { height: var(--h-btn); }
+/* sheets: title left, Done / Cancel / Close right, always the same */
+.phone-ui .sheet { padding: var(--sp-2) var(--gutter) calc(var(--sp-5) + env(safe-area-inset-bottom)); border-radius: var(--r-sheet) var(--r-sheet) 0 0; gap: var(--sp-3); }
+.phone-ui .sheet-h { min-height: var(--h-btn); gap: var(--sp-2); }
+.phone-ui .sheet-t { font-size: var(--fs-section); font-weight: 600; line-height: 1.3; }
+.phone-ui .btn.sheet-x { flex: 0 0 auto; margin-right: calc(-1 * var(--sp-3)); padding: 0 var(--sp-3); border-color: transparent; background: transparent; color: var(--accent); font-weight: 600; }
+.phone-ui .mhead .btn.sheet-x { margin-right: 0; }
+.phone-ui .setrow { min-height: var(--h-row); padding: var(--sp-2) 0; gap: var(--sp-2) var(--sp-3); }
+/* bottom bars: the library's selection bar, the strip's, the board's, the devices' */
+.phone-ui .mselbar { gap: var(--sp-2); padding: var(--sp-2) var(--sp-2) calc(var(--sp-2) + env(safe-area-inset-bottom)); }
+.phone-ui .mselbar > .btn { min-height: var(--h-btn); padding: 0 var(--sp-1); font-size: var(--fs-body); }
+.phone-ui .strip.phone .strip-sel { height: 50px; padding: 2px var(--sp-1); gap: var(--sp-1); }
+.phone-ui .strip.phone .strip-sel .btn { min-height: var(--h-btn); padding: 0 var(--sp-3); }
+.phone-ui .strip-sel-x { width: var(--h-btn); height: var(--h-btn); border-radius: var(--r-ctl); }
+.phone-ui .mboard .bselbar { padding: 2px var(--sp-1) 2px var(--sp-3); gap: var(--sp-2); border-radius: var(--r-ctl); }
+.phone-ui .mboard .bselbar ~ .bzoom, .phone-ui .mboard .bselbar ~ .bundo { bottom: 72px; }
+.phone-ui .selbar.m { gap: var(--sp-2); }
+/* floating pills: per row, undo / redo, the board's zoom */
+.phone-ui :is(.mperrow, .bundo, .mboard .bzoom) { height: var(--h-float); padding: 2px; gap: 2px; border-radius: var(--r-full); background: rgba(34,34,38,.94); border: 1px solid var(--line2); box-shadow: 0 4px 14px rgba(0,0,0,.45); align-items: center; }
+.phone-ui :is(.mperrow, .mboard .bzoom) button:not(.zpct), .phone-ui .bundo button { height: var(--h-btn); min-width: var(--h-btn); padding: 0 var(--sp-2); border-radius: var(--r-full); font-size: var(--fs-body); }
+.phone-ui .mperrow button { width: var(--h-btn); font-size: 20px; }
+.phone-ui .mperrow span, .phone-ui .mboard .bzoom .zpct { min-width: 56px; font-size: var(--fs-secondary); color: var(--soft); }
+.phone-ui .bundo button:disabled { background: transparent; }
+.phone-ui .mboard .bzoom .btn { border: 0; }
+/* cards (Series, Tray, tabs) and list rows */
+.phone-ui .card { padding: var(--sp-3) var(--sp-3) var(--sp-3); gap: var(--sp-3); border-radius: var(--r-ctl); }
+.phone-ui .mcard-t { font-size: var(--fs-body); font-weight: 600; }
+.phone-ui .group-h b { font-size: var(--fs-body); }
+.phone-ui .mrow-n { font-size: var(--fs-body); }
+.phone-ui .mrow-l { font-size: var(--fs-caption); }
+.phone-ui .mmenu button, .phone-ui .mtabcard-menu button, .phone-ui .smenu > button { min-height: var(--h-row); font-size: var(--fs-body); }
+.phone-ui .pp-fold-h, .phone-ui .devblock { min-height: var(--h-row); }
+.phone-ui .pp-fold-h b { font-size: var(--fs-body); font-weight: 600; }
+.phone-ui .pp-dev { min-height: var(--h-row); }
+.phone-ui .pp-name b { font-size: var(--fs-section); }
+.phone-ui .pp-edit { min-height: var(--h-btn); border-radius: var(--r-ctl); }
+.phone-ui .pp-edit-main b { font-size: var(--fs-body); }
+.phone-ui .pp-edit-main .small { font-size: var(--fs-caption); }
+.phone-ui .pp-edit-pick { flex-basis: var(--h-btn); }
+.phone-ui .mtabcard { border-radius: var(--r-ctl); }
+.phone-ui .mtabcard-n { font-size: var(--fs-body); }
+.phone-ui .mtabcard-l { font-size: var(--fs-caption); }
+.phone-ui .mtabgrid { gap: var(--sp-3); padding: var(--sp-1) var(--gutter) var(--sp-2); }
+.phone-ui .mtabs-help { margin: 0; padding: var(--sp-1) var(--gutter) var(--sp-4); }
+.phone-ui .mtabstrip .chip { font-size: var(--fs-secondary); }
+.phone-ui .mtabs button { font-size: var(--fs-caption); }
+.phone-ui .mtabs-n { font-size: 11px; }
+/* help behind a disclosure: one short line, the details on a tap */
+.mhelp { color: var(--muted); font-size: var(--fs-secondary, 12px); }
+.mhelp > summary { min-height: var(--h-btn, 36px); display: flex; align-items: center; gap: var(--sp-2, 8px); cursor: pointer; color: var(--soft); list-style: none; }
+.mhelp > summary::-webkit-details-marker { display: none; }
+.mhelp > summary::before { content: "i"; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid currentColor; font: 600 11px/1 Inter, system-ui, sans-serif; }
+.mhelp ul { margin: 0; padding: 0 0 var(--sp-2, 8px) 20px; display: flex; flex-direction: column; gap: var(--sp-1, 4px); line-height: 1.4; }
+/* Series view head (board and strip) */
+.phone-ui .sv-head.phone { gap: var(--sp-2); padding: 0 var(--gutter) var(--sp-2); }
+.phone-ui .sv-head.phone .sv-seg button { font-size: var(--fs-body); }
+.phone-ui .sv-head.phone .sv-link { height: var(--h-btn); border-radius: var(--r-ctl); font-size: var(--fs-body); }
+.phone-ui .sv-head.phone .small { font-size: var(--fs-secondary); }
+.phone-ui .sv-head.phone .chip { min-height: var(--h-compact); }
+/* Strip */
+.phone-ui .strip.phone .lane-name, .phone-ui .strip-group .sg-name { font-size: var(--fs-body); font-weight: 600; }
+.phone-ui .strip.phone .lane-n { font-size: var(--fs-secondary); }
+.phone-ui .strip.phone .strip-new { min-height: var(--h-btn); font-size: var(--fs-body); border-radius: var(--r-ctl); }
+.phone-ui .strip.phone .strip-new.in { min-height: var(--h-compact); font-size: var(--fs-secondary); }
+.phone-ui .strip.phone .strip-hint { font-size: var(--fs-caption); padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--gutter); }
+.phone-ui .strip-hint-x { width: var(--h-btn); height: var(--h-btn); }
+.phone-ui .stree.phone .st-main { min-height: var(--h-btn); font-size: var(--fs-body); }
+.phone-ui .stree.phone .st-add { min-height: var(--h-btn); font-size: var(--fs-body); }
+/* Devices */
+.phone-ui .card.devnone { display: block; font-size: var(--fs-secondary); }
+.phone-ui .devcard.m { border-radius: var(--r-ctl); }
+.phone-ui .devcard.m .devfold .display, .phone-ui .devcard .display.nowrap, .phone-ui .devblock .display { font-size: var(--fs-section) !important; }
+.phone-ui .xfer-title { font-size: var(--fs-body); }
+.phone-ui .xfer-detail, .phone-ui .devcard.m .xfer-detail, .phone-ui .xferbox.compact .xfer-detail { font-size: var(--fs-secondary); }
+.phone-ui .xferbox { border-radius: var(--r-ctl); }
+.phone-ui .devmore { min-height: var(--h-btn); font-size: var(--fs-secondary); }
+/* toasts and the snackbar: body text, 44 tall, controls' radius */
+.phone-ui .toast { min-height: var(--h-btn); padding: var(--sp-2) var(--sp-4); border-radius: var(--r-ctl); font-size: var(--fs-secondary); display: flex; align-items: center; }
+.phone-ui .toast.toast-act, .phone-ui .toast.msnack { padding: 2px 2px 2px var(--sp-4); }
+.phone-ui .msnack-undo { min-height: var(--h-compact); }

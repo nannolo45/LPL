@@ -40,7 +40,7 @@ function Sheet({ onClose, title, children }: { onClose: () => void; title: strin
       <div className="backdrop" onClick={onClose} />
       <div className="sheet" role="dialog" aria-label={title}>
         <span className="grab" />
-        <div className="row"><span className="display grow" style={{ fontSize: 19, fontWeight: 500 }}>{title}</span><button className="btn primary big" onClick={onClose}>Done</button></div>
+        <div className="row sheet-h"><span className="display grow sheet-t">{title}</span><button className="btn big sheet-x" onClick={onClose}>Done</button></div>
         {children}
       </div>
     </>
@@ -56,7 +56,7 @@ function SeriesTab({ open, board }: { open: (key: number) => void; board: (key: 
   const card = (key: number, name: string, sub: string, covers: { id: number; v: number }[], folder: boolean) => (
     <div key={key} className="card">
       <button style={{ border: 0, background: 'none', padding: 0, textAlign: 'left', color: 'inherit' }} className="col" onClick={() => board(key)}>
-        <div className="row">{folder && <span style={{ color: 'var(--accent)', display: 'inline-flex' }}><FolderIcon size={18} /></span>}<b className="grow ellipsis">{name}</b><span className="muted">{sub}</span></div>
+        <div className="row">{folder && <span style={{ color: 'var(--accent)', display: 'inline-flex' }}><FolderIcon size={18} /></span>}<b className="grow ellipsis mcard-t">{name}</b><span className="muted">{sub}</span></div>
         <div className="row" style={{ gap: 3, overflow: 'hidden' }}>
           {covers.map(c => <img key={c.id} src={coverUrl(c)} alt="" style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 4 }} />)}
         </div>
@@ -88,7 +88,15 @@ function SeriesTab({ open, board }: { open: (key: number) => void; board: (key: 
           : card(e.series.id, e.series.name, String(e.series.count), e.series.covers, false))}
         {!s.series.length && !s.seriesFolders.length && <span className="muted">No series yet. Select photos and use “Add to series”.</span>}
         <button className="btn dashed big" onClick={() => ops.newFolder()}>+ New folder</button>
-        <span className="small muted">A folder holds several series (and folders: “Series” at the top of an open folder lists them). In a folder or a series, “Strip” shows the photos in order: press and hold one to move it. On the board: drag empty space to move around, pinch to zoom, tap a photo to select it and drag it to move it. What happens on a double-tap and more are in Settings (⚙ at the top).</span>
+        <details className="mhelp">
+          <summary>How it works</summary>
+          <ul>
+            <li>A folder holds series and other folders.</li>
+            <li>“Strip” shows the photos in order: press and hold one to move it.</li>
+            <li>On the board: drag empty space to move around, pinch to zoom, tap a photo to select it, drag it to move it.</li>
+            <li>Double-tap and more: Settings (⋮ at the top).</li>
+          </ul>
+        </details>
       </div>
       {ops.node}
     </div>
@@ -97,6 +105,9 @@ function SeriesTab({ open, board }: { open: (key: number) => void; board: (key: 
 
 export function MobileApp() {
   const s = useStore()
+  // the phone's type, button and spacing scale (styles.css, "phone UI scale") applies under body.phone-ui only:
+  // the desktop layout never gets the class (docs/phone-ui-consistency.md)
+  useEffect(() => { document.body.classList.add('phone-ui'); return () => document.body.classList.remove('phone-ui') }, [])
   const list = useListTitle()
   const lay = usePhoneLayout()
   const [tab, setTab] = useState<Tab>('lib')

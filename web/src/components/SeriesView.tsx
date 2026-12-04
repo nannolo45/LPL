@@ -85,7 +85,7 @@ function LinkDialog({ target, name, st, canUndo, onPick, onClose }: {
       <div className="backdrop" onClick={onClose} />
       <div className={(s.isMobile ? 'sheet' : 'dialog') + ' linkdlg'} role="dialog" aria-label="Link this board again">
         {s.isMobile && <span className="grab" />}
-        <span className="display" style={{ fontSize: 19, fontWeight: 500 }}>Link this board again</span>
+        <span className={'display' + (s.isMobile ? ' sheet-t' : '')} style={s.isMobile ? undefined : { fontSize: 19, fontWeight: 500 }}>Link this board again</span>
         <span className="soft" style={{ lineHeight: 1.5 }}>{intro}</span>
         <button type="button" className="lk-choice" onClick={() => onPick('strip')}>
           <span className="lk-how">{strip}<span className="lk-arrow">→</span>{board}</span>
