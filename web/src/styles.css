@@ -360,6 +360,10 @@ img { image-orientation: from-image; }  /* an image with an EXIF orientation is 
 .mboard .bselbar { background: linear-gradient(to right, #26262b 40%, rgba(38,38,43,0)) left / 28px 100% no-repeat local, linear-gradient(to left, #26262b 40%, rgba(38,38,43,0)) right / 28px 100% no-repeat local, linear-gradient(to right, rgba(232,163,61,.55), rgba(232,163,61,0)) left / 10px 100% no-repeat scroll, linear-gradient(to left, rgba(232,163,61,.55), rgba(232,163,61,0)) right / 10px 100% no-repeat scroll, #26262b; }
 /* while a selection bar is showing, the zoom sits above it instead of on it */
 .mboard .bselbar ~ .bzoom { bottom: 66px; }
+body:not(.phone-ui) .bselbar.low { top: auto; bottom: 12px; max-width: calc(100% - 260px); overflow-x: auto; }
+body:not(.phone-ui) .bselbar.low .seg { flex-wrap: nowrap; }
+body:not(.phone-ui) .bselbar.low > * { flex-shrink: 0; }
+body:not(.phone-ui) .bselbar.low ~ .bzoom, body:not(.phone-ui) .bselbar.low ~ .bhint { bottom: 70px; }
 
 /* things being dragged on the board follow the pointer without redrawing the board */
 .bitem.moving, .bnote.moving, .frame.moving { transform: translate(var(--mdx, 0px), var(--mdy, 0px)); will-change: transform; }
@@ -888,9 +892,11 @@ td.devcheckcell, th.devcheckcell { width: 34px; padding-right: 0; }
 .renderbar.phone .btn.tiny { min-height: 36px; padding: 0 14px; }
 /* the strip: a lane shown alone as a grid (its photos wrap into rows instead of scrolling sideways) */
 .strip-focus { gap: 10px; align-items: center; padding: 2px 2px 6px; position: sticky; top: 0; z-index: 3; background: var(--bg); }
-.lane .lane-grid { flex: 0 0 auto; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; color: var(--text2); background: transparent; border: 1px solid transparent; }
-.lane .lane-grid:hover { border-color: var(--line2); color: var(--text); }
-.strip.phone .lane .lane-grid { width: 40px; height: 40px; }
+/* the lane header's tools (show on the board, grid / back to the strips): icon and a word on desktop, icon alone on the phone */
+.lane .lane-tool { flex: 0 0 auto; height: 30px; min-width: 30px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 9px; border-radius: 8px; color: var(--text2); background: transparent; border: 1px solid var(--line2); font-size: 12px; white-space: nowrap; }
+.lane .lane-tool:hover { border-color: var(--muted); color: var(--text); background: rgba(255,255,255,.04); }
+.lane .lane-tool.on { color: var(--accent); border-color: var(--accent-line); background: rgba(232,163,61,.08); }
+.strip.phone .lane .lane-tool { width: 40px; height: 40px; padding: 0; }
 .srow.grid { flex-wrap: wrap; overflow: visible; }
 .lane.grid { flex: 1 1 auto; }
 .strip.phone .srow.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
