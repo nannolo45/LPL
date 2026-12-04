@@ -11,14 +11,13 @@ import { useBackLayer } from '../back'
 import { selectionIds } from '../devices'
 import { EditOnDevice } from './DeviceSheet'
 import { UndoBar } from './UndoBar'
-import { FolderIcon } from './SeriesTree'
+import { FolderIcon, LinkIcon } from './SeriesTree'
 import { VersionBadge } from './Versions'
 import { byDay, tray, useTray } from '../tray'
 import { FindCount, FindReq, useFind } from '../find'
 import { gesture } from '../gestures'
 
 const hexA = (hex: string, a: number) => { const n = parseInt(hex.slice(1), 16); return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})` }
-const LinkIcon = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 14a4.5 4.5 0 006.4 0l3-3a4.5 4.5 0 00-6.4-6.4l-1.2 1.2" /><path d="M14 10a4.5 4.5 0 00-6.4 0l-3 3a4.5 4.5 0 006.4 6.4l1.2-1.2" /></svg>
 const Grip = () => <svg width="14" height="16" viewBox="0 0 14 16" fill="currentColor" aria-hidden="true"><circle cx="4" cy="3" r="1.3" /><circle cx="10" cy="3" r="1.3" /><circle cx="4" cy="8" r="1.3" /><circle cx="10" cy="8" r="1.3" /><circle cx="4" cy="13" r="1.3" /><circle cx="10" cy="13" r="1.3" /></svg>
 
 export interface StripInfo { photos: number; hidden: number; lanes: number
@@ -59,7 +58,11 @@ type LaneProps = {
   grid?: boolean      // shown alone, its photos wrapping in rows (no sideways scrolling)
 }
 /** What a lane's header can do (one object for all lanes, so a lane is drawn again only when its own things change). */
-type LaneActs = { edit: (key: string | null) => void; rename: (key: string, name: string | null) => void; trayAdd: (key: string) => void; focus: (key: string | null) => void }
+type LaneActs = { edit: (key: string | null) => void; rename: (key: string, name: string | null) => void; trayAdd: (key: string) => void; focus: (key: string | null) => void; onBoard: (key: string) => void }
+/** photos in rows that scroll sideways: the strips (the way back from a lane shown as a grid) */
+function RowsIcon() {
+  return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="4" rx="1" /><rect x="1.5" y="9.5" width="13" height="4" rx="1" /></svg>
+}
 function GridIcon() {
   return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></svg>
 }
@@ -84,9 +87,18 @@ const LaneRow = memo(function LaneRow({ lane, shown, selKey, folder, linked, can
         {canRename && !editing && <button type="button" className="lane-ren" aria-label={`Rename ${lane.label}`} title={phone ? `Rename ${lane.label}` : 'Rename (or double-click the name, or F2)'} onClick={() => act.edit(lane.key)}><Pencil /></button>}
         <span className="lane-n">{phone ? n : `${n} photo${n === 1 ? '' : 's'}`}{lane.maybe ? ' · not in series' : ''}</span>
         <div className="grow" />
-        {!phone && linked && lane.frame && <span className="lane-frame"><LinkIcon />frame on the board</span>}
+        {lane.frame && (lane.series || lane.key[0] === 'f') && (
+          // the lane's frame on the board: one click goes there (the board zooms to it and picks it)
+          <button type="button" className="lane-tool lane-onboard" onClick={() => act.onBoard(lane.key)}
+            aria-label={`Show ${lane.label} on the board`}
+            title={(linked ? 'Linked: this strip and its frame on the board follow each other. ' : 'Not linked: the frame on the board is only a visual group. ') + 'Click to see it on the board.'}>
+            <LinkIcon off={!linked} />{!phone && <span>{linked ? 'On the board' : 'Show on board'}</span>}
+          </button>
+        )}
         {trayN > 0 && !lane.maybe && <button type="button" className="btn lane-tray" onClick={() => act.trayAdd(lane.key)}>+ {trayN} here</button>}
-        {!grid && n > 0 && <button type="button" className="lane-grid" aria-label={`Show ${lane.label} as a grid`} title="Show only this one, its photos in rows" onClick={() => act.focus(lane.key)}><GridIcon /></button>}
+        {n > 0 && (grid
+          ? <button type="button" className="lane-tool on" aria-label={`Back to the strips of ${lane.label}`} title="Back to the strips (photos in a row)" onClick={() => act.focus(null)}><RowsIcon />{!phone && <span>Strips</span>}</button>
+          : <button type="button" className="lane-tool" aria-label={`Show ${lane.label} as a grid`} title="Show only this one, its photos in rows (a grid)" onClick={() => act.focus(lane.key)}><GridIcon />{!phone && <span>Grid</span>}</button>)}
         {menu && <MenuButton label={folder ? `More for ${lane.label}: rename, colour, move to another folder, delete` : `More for ${lane.label}`} items={menu} className="smore lane-more" />}
       </div>
       <div className={'srow' + (grid ? ' grid' : '')} data-row={lane.key}>
@@ -686,9 +698,16 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     await dropIn(ids, key, null)
     tray.remove(ids); setTraySel([])
   }
-  const acts = useRef<LaneActs>({ edit: () => {}, rename: () => {}, trayAdd: () => {}, focus: () => {} })
-  acts.current.edit = setEditKey; acts.current.rename = rename; acts.current.trayAdd = trayAdd; acts.current.focus = setFocusKey
-  const stableActs = useMemo<LaneActs>(() => ({ edit: k => acts.current.edit(k), rename: (k, v) => acts.current.rename(k, v), trayAdd: k => acts.current.trayAdd(k), focus: k => acts.current.focus(k) }), [])
+  // a lane's frame on this view's board (a series' frame on a folder's board, or a frame of a single series)
+  const laneOnBoard = (key: string) => {
+    const l = (data?.lanes || []).find(x => x.key === key)
+    if (!l) return
+    setFocusKey(null)
+    showFrameOnBoard(target, l.series ? { series: l.series.id } : +l.key.slice(1))
+  }
+  const acts = useRef<LaneActs>({ edit: () => {}, rename: () => {}, trayAdd: () => {}, focus: () => {}, onBoard: () => {} })
+  acts.current.edit = setEditKey; acts.current.rename = rename; acts.current.trayAdd = trayAdd; acts.current.focus = setFocusKey; acts.current.onBoard = laneOnBoard
+  const stableActs = useMemo<LaneActs>(() => ({ edit: k => acts.current.edit(k), rename: (k, v) => acts.current.rename(k, v), trayAdd: k => acts.current.trayAdd(k), focus: k => acts.current.focus(k), onBoard: k => acts.current.onBoard(k) }), [])
   useEffect(() => { if (!trayOn) { setTrayPhotos([]); return } api.get(trayIds).then(r => setTrayPhotos(r.items)).catch(() => {}) }, [trayOn, trayIds.join(',')])
   const trayPerDay = async () => {
     if (!folder) return
@@ -889,7 +908,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
   const laneMenu = (l: Lane): MenuItem[] | null => {
     if (!l.series) {
       const items: MenuItem[] = []
-      if (l.frame && l.key[0] === 'f') items.push({ label: 'Open as board', onClick: () => showFrameOnBoard(target, +l.key.slice(1)) })
+      if (l.frame && l.key[0] === 'f') items.push({ label: 'Show on the board', onClick: () => laneOnBoard(l.key) })
       if (canRename(l) && l.key !== 'all') items.push({ label: 'Rename frame', onClick: () => setEditKey(l.key) })
       if (l.frame && l.key[0] === 'f' && linked) items.push({ label: 'Delete frame', danger: true, onClick: () => { deleteFrame(+l.key.slice(1), l.label, 0) } })
       return items.length ? items : null
@@ -898,7 +917,8 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     if (!x) return null
     const others = buildTree(s.series, s.seriesFolders).folders.filter(f => f.folder.id !== x.folder_id)
     return [
-      { label: 'Open as board', onClick: () => openAsBoard({ kind: 'series', id: x.id }) },
+      ...(l.frame ? [{ label: `Show on ${name}'s board`, onClick: () => laneOnBoard(l.key) }] : []),
+      { label: 'Open its own board', onClick: () => openAsBoard({ kind: 'series', id: x.id }) },
       { label: 'Open this series alone', onClick: () => ops.open({ kind: 'series', id: x.id }) },
       { label: 'Rename', onClick: () => setEditKey(l.key) },
       { label: 'Colour', swatches: { value: l.color, pick: c => ops.colorSeries(x, c) } },

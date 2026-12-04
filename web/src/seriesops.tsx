@@ -20,8 +20,10 @@ export const seriesRev = () => rev
 let pendingUndo: { key: string; token: number } | null = null
 export const setPendingUndo = (t: { kind: string; id: number }, token: number) => { pendingUndo = { key: t.kind + t.id, token } }
 /** "Open as board" on a frame's lane: the board shows that frame when it is there (SeriesView switches to the board). */
-let pendingFrame: { key: string; frame: number } | null = null
-export const showFrameOnBoard = (t: { kind: string; id: number }, frame: number) => {
+let pendingFrame: { key: string; frame: FrameRef } | null = null
+/** a frame by its id, or (on a folder's board) the frame that is a series, or the group frame that is a subfolder */
+export type FrameRef = number | { series: number } | { sub: number }
+export const showFrameOnBoard = (t: { kind: string; id: number }, frame: FrameRef) => {
   pendingFrame = { key: t.kind + t.id, frame }
   window.dispatchEvent(new CustomEvent('lpl-series-board', { detail: t.kind + t.id }))
 }

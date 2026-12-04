@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, LinkState, SeriesFolder, Target } from '../api'
 import { DEFAULTS, useStore } from '../store'
-import { keyOf, resolveTarget } from '../seriesnav'
+import { buildTree, folderSubtree, keyOf, resolveTarget } from '../seriesnav'
 import { bumpSeries, setPendingUndo, MenuButton, MenuItem, useSeriesOps } from '../seriesops'
 import { useBackLayer } from '../back'
 import { BoardView } from './Board'
@@ -103,6 +103,8 @@ function LinkDialog({ target, name, st, canUndo, onPick, onClose }: {
     </>
   )
 }
+
+const PlusIcon = () => <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
 
 /** The Series view: a folder of series or a single series, as Board or Strip, with the link between the two. */
 export function SeriesView() {
@@ -308,20 +310,29 @@ export function SeriesView() {
       {showHidden ? 'showing' : 'show'} {info.hidden} hidden
     </button>
   )
-  const add = phone && !folder && series && linked && !parent
-    // the phone, a linked series: "+ Add" offers photos and a new frame (named in place in the Strip)
-    ? <MenuButton label="Add: photos, a new frame" className="btn primary" items={[
-        { label: 'Photos…', onClick: () => setAdding(true) },
-        { label: 'New frame', onClick: () => { setMode('strip'); setNewStripReq(n => n + 1) } },
-      ]}>+ Add</MenuButton>
-    : phone && folder
-    // the phone, a folder: "+ Add" offers photos, a new strip (named in place in the Strip) and a new folder
-    ? <MenuButton label="Add: photos, a new strip, a new folder" className="btn primary" items={[
-        { label: 'Photos…', onClick: () => setAdding(true) },
-        { label: 'New strip', onClick: () => { if (mode === 'strip') setNewStripReq(n => n + 1); else ops.newSeries(folder) } },
-        { label: 'New folder', onClick: () => { ops.newFolder(folder) } },
-      ]}>+ Add</MenuButton>
-    : <button className="btn primary" onClick={() => setAdding(true)} aria-label="Add photos" title="Add photos from folders, or by rating, label, tag and date">{phone ? '+ Add' : '+ Add photos'}</button>
+  // "+ Add": photos, or a new strip (a series; a frame in a linked single series), straight into a folder if wanted
+  const ftree = buildTree(s.series, s.seriesFolders).folders
+  const under = folder ? folderSubtree(s.seriesFolders, folder.id) : null
+  const inside = folder ? ftree.filter(f => f.folder.id !== folder.id && under!.has(f.folder.id)) : []
+  const base = folder ? (ftree.find(f => f.folder.id === folder.id)?.depth ?? 0) + 1 : 0
+  const ind = (d: number) => '\u2003'.repeat(Math.max(0, d - base))
+  const addItems: MenuItem[] = [
+    { label: 'Photos…', onClick: () => setAdding(true) },
+    ...(folder ? [
+      { label: `New strip in ${folder.name}`, onClick: () => { if (mode === 'strip') setNewStripReq(n => n + 1); else ops.newSeries(folder) } },
+      ...(inside.length ? [{ label: 'New strip inside a subfolder…', sub: inside.map(f => ({ label: ind(f.depth) + f.folder.name, onClick: () => { ops.newSeries(f.folder) } })) }] : []),
+      { label: `New folder in ${folder.name}`, onClick: () => { ops.newFolder(folder) } },
+    ] : [
+      ...(linked && !parent ? [{ label: `New frame in ${name}`, onClick: () => { setMode('strip'); setNewStripReq(n => n + 1) } }] : []),
+      { label: 'New series…', sub: [
+        { label: 'At the top level', onClick: () => { ops.newSeries(null) } },
+        ...ftree.map(f => ({ label: ind(f.depth) + f.folder.name, onClick: () => { ops.newSeries(f.folder) } })),
+      ] },
+    ]),
+  ]
+  const add = <MenuButton label={folder ? 'Add: photos, a new strip, a new folder' : 'Add: photos, a new frame or series'} className="btn primary sv-add" items={addItems}>
+    <span className="row" style={{ gap: 6 }}><PlusIcon />Add</span>
+  </MenuButton>
   const more = <MenuButton label="More: show in library, rename, delete" items={menu} className="sv-more" />
   // the find box: on desktop it is the top bar's search box while the Series view is open (App.tsx); on the phone a row here
   const findBox = phone && findOpen && <FindBox variant="phone" onClose={() => { setFindOpen(false); setFind(f => ({ ...f, q: '' })) }} />

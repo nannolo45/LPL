@@ -885,7 +885,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
     if (!active || !frames.length) return
     const p = takePendingFrame(target)
     if (p == null) return
-    const k = frames.findIndex(f => f.id === p)
+    const k = frames.findIndex(f => (typeof p === 'number' ? f.id === p : 'series' in p ? f.series_id === p.series : f.sub_id === p.sub))
     if (k >= 0) { showRect(frames[k]); setSelFrames([k]) }
   }, [active, frames])
   const showFrame = (fi: number) => { const f = frames[fi]; if (f) { showRect(f); setFrameMenu(false) } }
@@ -1082,7 +1082,9 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                       <div key={f.id ?? 'n' + i} data-bg="1" data-sub={f.sub_id ?? undefined} className={'frame' + (grp !== undefined ? ' group' + (linked ? '' : ' loose') : '') + (f.maybe ? ' maybe' : '') + (moving?.frames.has(i) ? ' moving' : '') + (selFrames.includes(i) ? ' fsel' : '')}
                         style={{ left: f.x, top: f.y, width: f.w, height: f.h, ...frameLook(f) }}
                         onPointerDown={e => {
-                          if (!(s.isMobile && e.target === e.currentTarget && selFrames.length === 1 && selFrames[0] === i)) return
+                          // the picked frame moves from anywhere on its empty inside too (phone and desktop): its name bar can be off screen or under the bar
+                          if (!(e.target === e.currentTarget && selFrames.length === 1 && selFrames[0] === i)) return
+                          if (!s.isMobile) { if (e.button === 0) onFrameDown(e, i, 'frame'); return }
                           const lt = lastBgTap.current  // the second tap of a double tap: the board's (a rectangle), not a drag of the frame
                           if (e.pointerType === 'touch' && (rectArmed.current || (lt && Date.now() - lt.t < 330 && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < 40))) return
                           lastBgTap.current = { t: Date.now(), x: e.clientX, y: e.clientY }
@@ -1092,7 +1094,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                         {editFrame === i
                           ? <input className="fl fl-in" autoFocus defaultValue={f.label} aria-label="Frame name" onPointerDown={e => e.stopPropagation()} onFocus={e => e.target.select()}
                               onBlur={e => renameFrame(i, e.target.value)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setEditFrame(null) }} />
-                          : <span className="fl" onPointerDown={e => onFrameDown(e, i, 'frame')} onDoubleClick={e => { e.stopPropagation(); const g = gesture('board.frame.double', s.isMobile); if (g === 'rename') setEditFrame(i); else if (g === 'zoom') showRect(f) }} title="Drag here or by the edges to move the frame with what's inside; double-click the name to rename">
+                          : <span className="fl" onPointerDown={e => onFrameDown(e, i, 'frame')} onDoubleClick={e => { e.stopPropagation(); const g = gesture('board.frame.double', s.isMobile); if (g === 'rename') setEditFrame(i); else if (g === 'zoom') showRect(f) }} title="Drag here or by the edges (or anywhere inside once it is picked) to move the frame with what's inside; double-click the name to rename">
                               {grp !== undefined && <span className="fl-folder"><FolderIcon size={15} /></span>}
                               <span className="fl-t">{f.label}{f.maybe ? ' · not in series' : ''}</span>
                               {grp && <span className="fchip" title={`This frame is the folder ${f.label}: the frames in it are its series`} style={f.color ? { background: hexA(f.color, .22), borderColor: hexA(f.color, .6) } : undefined}>
@@ -1204,7 +1206,8 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                 </>}
               </div>
               {selFrames.length > 0 && !selPhotosHere.length && !nSh && (
-                <div className="bselbar">
+                // at the bottom, not the top: at the top it covered the name bar of the frame it is for, the place to drag it by
+                <div className="bselbar low">
                   <span className="small soft">{selFrames.length > 1 ? `${selFrames.length} frames` : `Frame “${frames[selFrames[0]]?.label}”`}</span>
                   {/* the actions first (the bar scrolls sideways on the phone), the look after */}
                   <button className="btn" onClick={() => deleteFrames(selFrames)} title={keysOf('boardDelete').join(', ')}>Delete {isFolder && linked ? 'series' : 'frame' + (selFrames.length > 1 ? 's' : '')}</button>
