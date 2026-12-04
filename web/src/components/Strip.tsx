@@ -5,11 +5,12 @@ import { api, GroupInfo, Lane, Photo, SeriesFolder, StripData, Target, thumbUrl 
 import { useStore } from '../store'
 import { getSettings } from '../settings'
 import { actionFor, keysOf, typingIn, useShortcutsVersion } from '../shortcuts'
-import { buildTree, dropBefore, folderSubtree, keyOf, movedLanes, num2, numAtSlot, renumber, slotAt } from '../seriesnav'
+import { buildTree, dropBefore, folderPath, folderSubtree, keyOf, movedLanes, num2, numAtSlot, renumber, slotAt } from '../seriesnav'
 import { bumpSeries, MenuButton, MenuItem, SeriesOps, seriesRev, showFrameOnBoard, useSeriesRev } from '../seriesops'
 import { useBackLayer } from '../back'
 import { selectionIds } from '../devices'
-import { EditOnDevice } from './DeviceSheet'
+import { DeviceSheet, EditOnDevice, Handoff, useEditTarget } from './DeviceSheet'
+import { headingsAbove, idsOfLanes, nestJoin, seriesParts, stripHandoff, underHeading } from '../stripedit'
 import { UndoBar } from './UndoBar'
 import { FolderIcon, LinkIcon } from './SeriesTree'
 import { VersionBadge } from './Versions'
@@ -84,10 +85,10 @@ const LaneRow = memo(function LaneRow({ lane, shown, selKey, folder, linked, can
         {editing
           ? <NameEdit value={lane.label} label={`New name for ${lane.label}`} onDone={v => act.rename(lane.key, v)} />
           : <span className={'lane-name display' + (isNameTapRename(phone, canRename) ? ' tap' : '')} onDoubleClick={canRename ? () => act.edit(lane.key) : undefined} onClick={isNameTapRename(phone, canRename) ? () => act.edit(lane.key) : undefined} title={canRename ? 'Double-click to rename' : undefined}>{lane.label}</span>}
-        {canRename && !editing && <button type="button" className="lane-ren" aria-label={`Rename ${lane.label}`} title={phone ? `Rename ${lane.label}` : 'Rename (or double-click the name, or F2)'} onClick={() => act.edit(lane.key)}><Pencil /></button>}
+        {canRename && !editing && !phone && <button type="button" className="lane-ren" aria-label={`Rename ${lane.label}`} title={phone ? `Rename ${lane.label}` : 'Rename (or double-click the name, or F2)'} onClick={() => act.edit(lane.key)}><Pencil /></button>}
         <span className="lane-n">{phone ? n : `${n} photo${n === 1 ? '' : 's'}`}{lane.maybe ? ' · not in series' : ''}</span>
         <div className="grow" />
-        {lane.frame && (lane.series || lane.key[0] === 'f') && (
+        {!phone && lane.frame && (lane.series || lane.key[0] === 'f') && (
           // the lane's frame on the board: one click goes there (the board zooms to it and picks it)
           <button type="button" className="lane-tool lane-onboard" onClick={() => act.onBoard(lane.key)}
             aria-label={`Show ${lane.label} on the board`}
@@ -96,7 +97,7 @@ const LaneRow = memo(function LaneRow({ lane, shown, selKey, folder, linked, can
           </button>
         )}
         {trayN > 0 && !lane.maybe && <button type="button" className="btn lane-tray" onClick={() => act.trayAdd(lane.key)}>+ {trayN} here</button>}
-        {n > 0 && (grid
+        {n > 0 && !phone && (grid
           ? <button type="button" className="lane-tool on" aria-label={`Back to the strips of ${lane.label}`} title="Back to the strips (photos in a row)" onClick={() => act.focus(null)}><RowsIcon />{!phone && <span>Strips</span>}</button>
           : <button type="button" className="lane-tool" aria-label={`Show ${lane.label} as a grid`} title="Show only this one, its photos in rows (a grid)" onClick={() => act.focus(lane.key)}><GridIcon />{!phone && <span>Grid</span>}</button>)}
         {menu && <MenuButton label={folder ? `More for ${lane.label}: rename, colour, move to another folder, delete` : `More for ${lane.label}`} items={menu} className="smore lane-more" />}
@@ -905,10 +906,56 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
       told()
     } catch (e: any) { s.toast(e.message); load() }
   }
+  // "Edit in darktable" (docs/strip-edit-nest.md): exactly these photos, in strip order, with the full nested name
+  const [editReq, setEditReq] = useState<Handoff | null>(null)
+  const et = useEditTarget(true)
+  const targetParts = target.kind === 'folder' ? folderPath(s.seriesFolders, target.id) : seriesParts(s.series, s.seriesFolders, target.id)
+  const sendToDarktable = (ids: number[], title: string, series: number | null) => {
+    const h = stripHandoff(ids, title, series)
+    if (!h) return
+    if (phone && !s.isLocal) setEditReq(h)
+    else s.editInDarktable(h.ids, undefined, h.title)
+  }
+  const editItem = (ids: number[], title: string, series: number | null = null): MenuItem =>
+    ({ label: 'Edit in darktable', disabled: !ids.length, onClick: () => sendToDarktable(ids, title, series) })
+  /** a lane: a series of the folder ("Grecia/Atene/02"), or a frame of this series (its path through the frames) */
+  const laneEdit = (l: Lane): MenuItem => {
+    const ids = idsOfLanes([l.key], shownOf)
+    if (l.series) {
+      const p = seriesParts(s.series, s.seriesFolders, l.series.id)
+      return editItem(ids, nestJoin(p.length ? p : [...targetParts, l.label]), l.series.id)
+    }
+    if (l.key === 'all') return editItem(ids, nestJoin(targetParts), target.kind === 'series' ? target.id : null)
+    const rows = data?.ftree || []
+    const i = rows.findIndex(r => r.lane === l.key)
+    const above = i >= 0 ? headingsAbove(rows, i).map(r => (data?.fgroups || []).find(g => g.id === r.frame)?.label) : []
+    return editItem(ids, nestJoin([...targetParts, ...above, l.label]))
+  }
+  /** a subfolder heading: every strip inside it, in the order shown */
+  const groupEdit = (fid: number): MenuItem => {
+    const rows = data?.tree || []
+    const i = rows.findIndex(r => r.folder === fid)
+    const keys = (i >= 0 ? underHeading(rows, i) : []).filter(r => r.series != null).map(r => lanes.find(x => x.series?.id === r.series)?.key || '')
+    return editItem(idsOfLanes(keys, shownOf), nestJoin(folderPath(s.seriesFolders, fid)))
+  }
+  /** a frame holding frames (a single series' board) */
+  const frameGroupEdit = (gid: number, label: string): MenuItem => {
+    const rows = data?.ftree || []
+    const i = rows.findIndex(r => r.frame === gid)
+    const keys = (i >= 0 ? underHeading(rows, i) : []).filter(r => r.lane != null).map(r => r.lane!)
+    const above = i >= 0 ? headingsAbove(rows, i).map(r => (data?.fgroups || []).find(g => g.id === r.frame)?.label) : []
+    return editItem(idsOfLanes(keys, shownOf), nestJoin([...targetParts, ...above, label]))
+  }
+  /** the phone: the lane's board link and grid, which have no buttons of their own there */
+  const lanePhoneItems = (l: Lane): MenuItem[] => !phone ? [] : [
+    ...(l.frame && (l.series || l.key[0] === 'f') ? [{ label: `Show on the board${linked ? ' (linked)' : ''}`, onClick: () => laneOnBoard(l.key) }] : []),
+    ...((shownOf.get(l.key) || []).length ? [focusKey === l.key ? { label: 'Back to the strips', onClick: () => setFocusKey(null) } : { label: 'Show as a grid', onClick: () => setFocusKey(l.key) }] : []),
+  ]
   const laneMenu = (l: Lane): MenuItem[] | null => {
+    const head = [laneEdit(l), ...lanePhoneItems(l)]
     if (!l.series) {
-      const items: MenuItem[] = []
-      if (l.frame && l.key[0] === 'f') items.push({ label: 'Show on the board', onClick: () => laneOnBoard(l.key) })
+      const items: MenuItem[] = [...head]
+      if (!phone && l.frame && l.key[0] === 'f') items.push({ label: 'Show on the board', onClick: () => laneOnBoard(l.key) })
       if (canRename(l) && l.key !== 'all') items.push({ label: 'Rename frame', onClick: () => setEditKey(l.key) })
       if (l.frame && l.key[0] === 'f' && linked) items.push({ label: 'Delete frame', danger: true, onClick: () => { deleteFrame(+l.key.slice(1), l.label, 0) } })
       return items.length ? items : null
@@ -917,7 +964,8 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     if (!x) return null
     const others = buildTree(s.series, s.seriesFolders).folders.filter(f => f.folder.id !== x.folder_id)
     return [
-      ...(l.frame ? [{ label: `Show on ${name}'s board`, onClick: () => laneOnBoard(l.key) }] : []),
+      ...head,
+      ...(l.frame && !phone ? [{ label: `Show on ${name}'s board`, onClick: () => laneOnBoard(l.key) }] : []),
       { label: 'Open its own board', onClick: () => openAsBoard({ kind: 'series', id: x.id }) },
       { label: 'Open this series alone', onClick: () => ops.open({ kind: 'series', id: x.id }) },
       { label: 'Rename', onClick: () => setEditKey(l.key) },
@@ -930,6 +978,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     const f = s.seriesFolders.find(x => x.id === g.id)
     if (!f) return []
     return [
+      groupEdit(f.id),
       { label: 'Open as board', onClick: () => openAsBoard({ kind: 'folder', id: f.id }) },
       { label: 'Open this folder alone', onClick: () => ops.open({ kind: 'folder', id: f.id }) },
       { label: 'New strip here', onClick: () => { if (folded.includes(f.id)) fold(f.id); setNaming({ folder: f.id, ids: [], ext: false }) } },
@@ -994,15 +1043,16 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
                 {editKey === 'h' + g.id
                   ? <NameEdit value={g.label} label={`New name for the frame ${g.label}`} onDone={v => rename('h' + g.id, v)} />
                   : <><span className={'sg-name display' + (phone ? ' tap' : '')} onDoubleClick={() => setEditKey('h' + g.id)} onClick={phone ? () => setEditKey('h' + g.id) : undefined} title="Double-click to rename">{g.label}</span>
-                    <button type="button" className="lane-ren" aria-label={`Rename the frame ${g.label}`} title={phone ? `Rename ${g.label}` : 'Rename (or double-click the name)'} onClick={() => setEditKey('h' + g.id)}><Pencil /></button></>}
+                    {!phone && <button type="button" className="lane-ren" aria-label={`Rename the frame ${g.label}`} title={phone ? `Rename ${g.label}` : 'Rename (or double-click the name)'} onClick={() => setEditKey('h' + g.id)}><Pencil /></button>}</>}
                 <span className="lane-n">{phone ? `${g.frames} · ${g.count}` : `${g.frames} frame${g.frames === 1 ? '' : 's'} · ${g.count} photo${g.count === 1 ? '' : 's'}`}</span>
                 <div className="grow" />
-                {linked && <MenuButton label={`More for the frame ${g.label}: open as board, new frame, delete`} className="smore lane-more" items={[
-                  { label: 'Open as board', onClick: () => showFrameOnBoard(target, g.id) },
-                  { label: 'New frame here', onClick: () => { if (folded.includes(fk)) fold(fk); setNaming({ folder: -g.id, ids: [], ext: false }) } },
+                <MenuButton label={linked ? `More for the frame ${g.label}: edit in darktable, open as board, new frame, delete` : `More for the frame ${g.label}: edit in darktable, rename`} className="smore lane-more" items={[
+                  frameGroupEdit(g.id, g.label),
+                  ...(linked ? [{ label: 'Open as board', onClick: () => showFrameOnBoard(target, g.id) },
+                    { label: 'New frame here', onClick: () => { if (folded.includes(fk)) fold(fk); setNaming({ folder: -g.id, ids: [], ext: false }) } }] : []),
                   { label: 'Rename', onClick: () => setEditKey('h' + g.id) },
-                  { label: 'Delete frame', danger: true, onClick: () => { deleteFrame(g.id, g.label, g.frames) } },
-                ]} />}
+                  ...(linked ? [{ label: 'Delete frame', danger: true, onClick: () => { deleteFrame(g.id, g.label, g.frames) } }] : []),
+                ]} />
               </div>, newStrip(-g.id))
           }
           close(-1)
@@ -1043,7 +1093,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
               {editKey === 'g' + g.id
                 ? <NameEdit value={g.name} label={`New name for the folder ${g.name}`} onDone={v => rename('g' + g.id, v)} />
                 : <><span className={'sg-name display' + (phone ? ' tap' : '')} onDoubleClick={() => setEditKey('g' + g.id)} onClick={phone ? () => setEditKey('g' + g.id) : undefined} title="Double-click to rename">{g.name}</span>
-                  <button type="button" className="lane-ren" aria-label={`Rename the folder ${g.name}`} title={phone ? `Rename ${g.name}` : 'Rename (or double-click the name)'} onClick={() => setEditKey('g' + g.id)}><Pencil /></button></>}
+                  {!phone && <button type="button" className="lane-ren" aria-label={`Rename the folder ${g.name}`} title={phone ? `Rename ${g.name}` : 'Rename (or double-click the name)'} onClick={() => setEditKey('g' + g.id)}><Pencil /></button>}</>}
               <span className="lane-n">{phone ? `${g.series_count} · ${g.count}` : `${g.series_count} series · ${g.count} photo${g.count === 1 ? '' : 's'}`}</span>
               <div className="grow" />
               <MenuButton label={`More for the folder ${g.name}: open, rename, colour, new series, delete`} items={groupMenu(g)} className="smore lane-more" />
@@ -1074,8 +1124,8 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
           <button className="btn" title="Full screen (or double-tap / double-click a photo)" onClick={() => openFull(selectionIds(all.map(p => p.id), selHere)[0])}>{phone ? 'Full screen' : 'View full screen'}</button>
           {phone && !s.isLocal
             // the phone: one "Edit in darktable", the device picker first (this phone's app is one of the devices)
-            ? (() => { const ids = selectionIds(all.map(p => p.id), selHere); return <EditOnDevice ids={ids} start={ids[0]} series={isFolder ? null : target.id} title={name} className="btn" label="Edit in darktable" /> })()
-            : <button className="btn" onClick={() => s.editInDarktable(selectionIds(all.map(p => p.id), selHere))}>Edit in darktable</button>}
+            ? (() => { const ids = selectionIds(all.map(p => p.id), selHere); return <EditOnDevice ids={ids} start={ids[0]} series={isFolder ? null : target.id} title={nestJoin(targetParts) || name} className="btn" label="Edit in darktable" /> })()
+            : <button className="btn" onClick={() => s.editInDarktable(selectionIds(all.map(p => p.id), selHere), undefined, nestJoin(targetParts) || name)}>Edit in darktable</button>}
           <button className="btn" title={`Hide from the library, the board and the strip (${keysOf('hide')[0] || 'no key'})`} onClick={toggleHidden}>{selHere.every(id => byId.get(id)?.hidden) ? 'Unhide' : 'Hide'}</button>
           <button className="btn" title={`Take out of ${where}; the files stay (${keysOf('boardDelete').join(', ') || 'no key'})`} onClick={removeSel}>Remove from series</button>
         </div>
@@ -1101,6 +1151,8 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
           </div>}
         </div>
       )}
+      {et.status}
+      {editReq && <DeviceSheet current={et.target} send={false} onPick={key => { et.choose(key); const h = editReq; setEditReq(null); et.edit(key, h) }} onClose={() => setEditReq(null)} />}
       <div className="strip-ghost" ref={ghost} style={{ display: 'none' }} aria-hidden="true" />
       <div className="strip-mark" ref={mark} style={{ display: 'none' }} aria-hidden="true" />
       <div className="strip-tip" ref={tip} style={{ display: 'none' }} role="status" />

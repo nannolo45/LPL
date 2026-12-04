@@ -1267,3 +1267,17 @@ body.phone-ui {
 .phone-ui .toast { min-height: var(--h-btn); padding: var(--sp-2) var(--sp-4); border-radius: var(--r-ctl); font-size: var(--fs-secondary); display: flex; align-items: center; }
 .phone-ui .toast.toast-act, .phone-ui .toast.msnack { padding: 2px 2px 2px var(--sp-4); }
 .phone-ui .msnack-undo { min-height: var(--h-compact); }
+
+/* Strip/Board header on the phone: one toolbar row (docs/strip-edit-nest.md). Board | Strip as icons (their names stay
+   for screen readers), the photo count as a caption, find, Add (+), ⋯; the board link and "show hidden" are in ⋯. */
+.phone-ui .sv-head.phone .sv-bar { gap: var(--sp-2); flex-wrap: nowrap; min-width: 0; }
+.phone-ui .sv-head.phone .sv-bar .sv-seg button { width: var(--h-btn); padding: 0; justify-content: center; }
+.phone-ui .sv-head.phone .sv-bar .sv-seg button > span,
+.phone-ui .sv-head.phone .sv-add-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.phone-ui .sv-head.phone .sv-bar .sv-add { width: var(--h-btn); min-width: var(--h-btn); padding: 0; justify-content: center; }
+.phone-ui .sv-head.phone .sv-count { min-width: 0; display: inline-flex; align-items: center; gap: var(--sp-1); padding-left: var(--sp-1);
+  font-size: var(--fs-secondary); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* frame rows on the phone: handle, colour, name, count, one ⋯ (link, grid and rename are in ⋯; a tap on the name renames) */
+.phone-ui .strip.phone .lane-h { gap: var(--sp-1); }
+.phone-ui .strip.phone .lane-n { font-size: var(--fs-secondary); color: var(--muted); }
+.phone-ui .strip.phone .lane-name { flex: 0 1 auto; }

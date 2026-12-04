@@ -290,13 +290,14 @@ export function SeriesView() {
     { label: folder ? 'Delete folder' : 'Delete', danger: true, onClick: () => { folder ? ops.deleteFolder(folder) : ops.deleteSeries(series!) } },
   ]
   const counts = folder ? `${folder.total_series ?? folder.series_count} series · ${plural(folder.total_count ?? folder.count, 'photo')}` : plural(series!.count, 'photo') + (info.maybe ? ` · ${info.maybe} in maybe piles` : '')
+  const phoneCount = plural(folder ? folder.total_count ?? folder.count : series!.count, 'photo')
   const linkTitle = parent ? `Inside a folder the order of a series comes from the folder: ${parent.name}'s board${parent.linked ? '' : ' or strip'}. This board is free.`
     : `Link or unlink the board and the ${folder ? 'series of ' + name : 'order of ' + name}`
   const linkText = parent ? (phone ? `Order from ${parent.name}` : `Order follows ${parent.name}`) : linked ? (phone ? 'Board linked' : `Board linked to ${rootFolder?.name || name}`) : phone ? 'Not linked' : 'Board not linked'
   const seg = (
     <div className="sv-seg" role="group" aria-label={`Show ${name} as`}>
-      <button type="button" className={mode === 'board' ? 'on' : ''} aria-pressed={mode === 'board'} onClick={() => setMode('board')}><BoardIcon /><span>Board</span></button>
-      <button type="button" className={mode === 'strip' ? 'on' : ''} aria-pressed={mode === 'strip'} onClick={() => setMode('strip')}><StripIcon /><span>Strip</span></button>
+      <button type="button" className={mode === 'board' ? 'on' : ''} aria-pressed={mode === 'board'} aria-label="Board" title="Board" onClick={() => setMode('board')}><BoardIcon /><span>Board</span></button>
+      <button type="button" className={mode === 'strip' ? 'on' : ''} aria-pressed={mode === 'strip'} aria-label="Strip" title="Strip" onClick={() => setMode('strip')}><StripIcon /><span>Strip</span></button>
     </div>
   )
   const link = (
@@ -331,9 +332,17 @@ export function SeriesView() {
     ]),
   ]
   const add = <MenuButton label={folder ? 'Add: photos, a new strip, a new folder' : 'Add: photos, a new frame or series'} className="btn primary sv-add" items={addItems}>
-    <span className="row" style={{ gap: 6 }}><PlusIcon />Add</span>
+    <span className="row" style={{ gap: 6 }}><PlusIcon /><span className="sv-add-t">Add</span></span>
   </MenuButton>
-  const more = <MenuButton label="More: show in library, rename, delete" items={menu} className="sv-more" />
+  // the phone: one toolbar row (docs/strip-edit-nest.md); the board link and "show hidden" are in the ⋯ menu, first
+  const phoneMenu: MenuItem[] = [
+    parent ? { label: `Order follows ${parent.name}'s board`, disabled: true }
+      : { label: linked ? `Unlink the board (now linked to ${rootFolder?.name || name})` : 'Link the board again…', onClick: () => { toggleLink() } },
+    ...(info.hidden > 0 || showHidden ? [{ label: showHidden ? `Hide the ${info.hidden} hidden photo${info.hidden === 1 ? '' : 's'}` : `Show ${info.hidden} hidden photo${info.hidden === 1 ? '' : 's'}`,
+      onClick: () => s.patchFilters({ show_hidden: !showHidden, only_hidden: false }) }] : []),
+    ...menu,
+  ]
+  const more = <MenuButton label={phone ? 'More: board link, hidden photos, show in library, rename, delete' : 'More: show in library, rename, delete'} items={phone ? phoneMenu : menu} className="sv-more" />
   // the find box: on desktop it is the top bar's search box while the Series view is open (App.tsx); on the phone a row here
   const findBox = phone && findOpen && <FindBox variant="phone" onClose={() => { setFindOpen(false); setFind(f => ({ ...f, q: '' })) }} />
   const findBtn = phone && !findOpen && <button type="button" className="btn sv-findbtn" aria-label="Find a photo by name" onClick={() => setFindOpen(true)}><SearchIcon /></button>
@@ -344,10 +353,10 @@ export function SeriesView() {
         {phone ? (
           <div className="sv-head phone">
             {crumbs.length > 0 && <div className="row sv-crumbs" style={{ gap: 6 }}>{crumbs.map(f => <button key={f.id} className="linkbtn muted sv-crumb" onClick={() => ops.open({ kind: 'folder', id: f.id })}>{f.name} /</button>)}<span className="small">{name}</span></div>}
-            <div className="row" style={{ gap: 8 }}>{seg}{link}</div>
-            <div className="row" style={{ gap: 8 }}>
-              <span className="small muted grow">{counts}{folder ? ' · numbers are the order in each series' : ''}</span>
-              {hiddenChip}{findBtn}{add}{more}
+            <div className="row sv-bar">
+              {seg}
+              <span className="sv-count grow" title={counts}>{phoneCount}</span>
+              {findBtn}{add}{more}
             </div>
             {findBox}
           </div>

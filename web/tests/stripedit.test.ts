@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Tests for "Edit in darktable" from the Strip (src/stripedit.ts, docs/strip-edit-nest.md): npm test.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { editPayload, headingsAbove, idsOfLanes, nestedName, nestJoin, seriesParts, stripHandoff, underHeading } from '../src/stripedit.ts'
+
+const S = (id: number, name: string, folder_id: number | null = null) => ({ id, name, count: 0, covers: [], folder_id, pos: null }) as any
+const F = (id: number, name: string, parent_id: number | null = null) => ({ id, name, pos: null, linked: true, count: 0, series_count: 0, parent_id }) as any
+// Grecia (1) holds Mykonos and the subfolder Atene (2) with 01, 02, 03
+const folders = [F(1, 'Grecia'), F(2, 'Atene', 1)]
+const series = [S(10, 'Mykonos', 1), S(11, '01', 2), S(12, '02', 2), S(13, '03', 2), S(14, 'Alone')]
+
+test('the nested name: folder / subfolder / series, at any depth', () => {
+  assert.equal(nestedName({ kind: 'series', id: 12 }, series, folders), 'Grecia/Atene/02')
+  assert.equal(nestedName({ kind: 'series', id: 10 }, series, folders), 'Grecia/Mykonos')
+  assert.equal(nestedName({ kind: 'folder', id: 2 }, series, folders), 'Grecia/Atene')
+  assert.equal(nestedName({ kind: 'folder', id: 1 }, series, folders), 'Grecia')
+  assert.equal(nestedName({ kind: 'series', id: 14 }, series, folders), 'Alone')
+  assert.equal(nestedName({ kind: 'series', id: 99 }, series, folders), '')
+  assert.equal(nestedName(null, series, folders), '')
+  assert.deepEqual(seriesParts(series, folders, 13), ['Grecia', 'Atene', '03'])
+  assert.equal(nestJoin(['Grecia', '', null, ' Atene ', '02']), 'Grecia/Atene/02')
+})
+
+// the strip of Grecia: Mykonos, then the heading Atene with 01, 02, 03 (StripData.tree)
+const tree = [{ series: 10, depth: 0 }, { folder: 2, depth: 0 }, { series: 11, depth: 1 }, { series: 12, depth: 1 }, { series: 13, depth: 1 }]
+const shownOf = new Map([['s10', [{ id: 1 }, { id: 2 }]], ['s11', [{ id: 5 }, { id: 3 }]], ['s12', [{ id: 9 }, { id: 7 }, { id: 8 }]], ['s13', [{ id: 4 }]]])
+
+test('a subfolder heading sends every strip inside it, in strip order', () => {
+  const under = underHeading(tree, 1).filter(r => r.series != null).map(r => 's' + r.series)
+  assert.deepEqual(under, ['s11', 's12', 's13'])
+  assert.deepEqual(idsOfLanes(under, shownOf), [5, 3, 9, 7, 8, 4])
+  assert.deepEqual(underHeading(tree, 0), [])  // a lane has nothing under it
+})
+
+test('a frame sends exactly its photos: job ids = link ids, the first one opened first', () => {
+  const ids = idsOfLanes(['s12'], shownOf)
+  const h = stripHandoff(ids, nestedName({ kind: 'series', id: 12 }, series, folders), 12)!
+  assert.deepEqual(h, { ids: [9, 7, 8], start: 9, series: 12, title: 'Grecia/Atene/02' })
+  assert.equal(stripHandoff([], 'x'), null)
+  assert.deepEqual(idsOfLanes(['s12', 's12', 'nope'], shownOf), [9, 7, 8])  // a photo only once
+})
+
+test('frames inside frames: the path goes through the frames that hold it', () => {
+  // a single series' ftree: frame 1 "Day 1" holds frame 2 "Morning" holding the lane f5; lane f6 at the top level
+  const ft = [{ frame: 1, depth: 0 }, { frame: 2, depth: 1 }, { lane: 'f5', depth: 2 }, { lane: 'f7', depth: 1 }, { lane: 'f6', depth: 0 }]
+  assert.deepEqual(headingsAbove(ft, 2).map(r => r.frame), [1, 2])
+  assert.deepEqual(headingsAbove(ft, 3).map(r => r.frame), [1])
+  assert.deepEqual(headingsAbove(ft, 4), [])
+  assert.deepEqual(underHeading(ft, 0).filter(r => r.lane).map(r => r.lane), ['f5', 'f7'])
+})
+
+test("the edit job's payload carries the nested name", () => {
+  assert.deepEqual(editPayload([9, 7], undefined, 'Grecia/Atene/02'), { ids: [9, 7], title: 'Grecia/Atene/02' })
+  assert.deepEqual(editPayload([9], 2, null), { ids: [9], version: 2 })
+})
