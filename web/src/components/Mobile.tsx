@@ -306,7 +306,13 @@ export function MobileApp() {
           <button className="btn big" onClick={() => { if (allSel) s.setSel([]); else s.selectAll(); close() }}>{allSel ? 'Select none' : 'Select all'}</button>
           {!allSel && <button className="btn big" onClick={() => { s.setSel([]); close() }}>Select none</button>}
           <button className="btn big" onClick={() => { s.hidePhotos(s.sel, !hidden); close() }}>{hidden ? 'Unhide' : 'Hide from the library'}</button>
-          <button className="btn big" onClick={() => { const n = tray.add(selectionIds(s.items.map(x => x.id), s.sel)); s.toast(n ? `${n} added to the tray · open a series as Strip to place them` : 'Already in the tray'); close() }}>Add to the tray</button>
+          {(() => {  // 4 Dec (owner): show when the selected photos are already in the tray; then the button takes them out
+            const inTray = new Set(tray.get()), there = s.sel.filter(id => inTray.has(id)).length, allIn = there > 0 && there === s.sel.length
+            return allIn
+              ? <button className="btn big" aria-pressed="true" onClick={() => { tray.remove(s.sel); s.toast(`${there} taken out of the tray`); close() }}>✓ In the tray · take out</button>
+              : <button className="btn big" onClick={() => { const n = tray.add(selectionIds(s.items.map(x => x.id), s.sel)); s.toast(`${n} added to the tray · open a series as Strip to place them`); close() }}>
+                  Add to the tray{there > 0 ? ` (${there} already in it)` : ''}</button>
+          })()}
         </Sheet>
       })()}
       {sheet === 'edit' && <Sheet title={`${s.selPhotos.length} photos`} onClose={() => setSheet('')}>
