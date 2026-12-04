@@ -100,7 +100,7 @@ export function MobileApp() {
   const list = useListTitle()
   const lay = usePhoneLayout()
   const [tab, setTab] = useState<Tab>('lib')
-  const [sheet, setSheet] = useState<'' | 'sort' | 'filter' | 'edit'>('')
+  const [sheet, setSheet] = useState<'' | 'sort' | 'filter' | 'edit' | 'more'>('')
   const [selecting, setSelecting] = useState(false)
   const [photo, setPhoto] = useState<number | null>(null)
   const [board, setBoard] = useState<number | null>(null)
@@ -117,6 +117,9 @@ export function MobileApp() {
   const [askNode, ask] = useAsk()
   const [devices, setDevices] = useState(false)  // the Devices page, over whatever was open; Back returns to that
   const closeDevices = () => { setDevices(false); if (s.view === 'work') s.setView('grid') }
+  // 4 Dec (owner): unselecting the last photo (or "Select none") leaves select mode, as Android's gallery apps do
+  const hadSel = useRef(0)
+  useEffect(() => { if (selecting && hadSel.current > 0 && s.sel.length === 0) setSelecting(false); hadSel.current = s.sel.length }, [s.sel, selecting])
   useEffect(() => { if (photo != null && s.sel.length === 1 && s.sel[0] !== photo) setPhoto(s.sel[0]) }, [s.sel])
   useEffect(() => { if (photo != null) photoShown(s.activeTab, photo) }, [photo])  // the grid shows it when you go back
   useEffect(() => { if (s.filters.q) setSearch(true) }, [s.filters.q, s.activeTab])  // a search is active: its field shows
@@ -237,13 +240,10 @@ export function MobileApp() {
       )}
       {onLib && (selecting
         ? <div className="mview">
-            <span className="grow" style={{ fontWeight: 600 }}>{s.sel.length} selected</span>
-            {s.sel.length === 1 && (() => { const p = s.items.find(x => x.id === s.sel[0])  // 4 Dec: open the one selected photo's page
-              return p ? <button className="btn big" onClick={() => openPhoto(p)}>Open</button> : null })()}
-            {s.sel.length > 0  // 4 Dec: clear the selection and keep selecting (Done also leaves select mode)
-              ? <button className="btn big" onClick={() => s.setSel([])}>None</button>
-              : <button className="btn big" onClick={() => s.selectAll()}>All</button>}
-            <button className="btn primary big" onClick={() => { setSelecting(false); s.setSel([]) }}>Done</button>
+            {/* 4 Dec (owner): only ✕ and the count up here; every action is in the bar at the bottom */}
+            <button className="iconbtn" aria-label="Done selecting" onClick={() => { setSelecting(false); s.setSel([]) }}>{IC.close}</button>
+            <span className="grow" style={{ fontWeight: 600 }}>{s.sel.length ? `${s.sel.length} selected` : 'Tap photos to select them'}</span>
+            {!s.sel.length && <button className="btn big" onClick={() => s.selectAll()}>All</button>}
           </div>
         : <ViewBar layout={TL.layout} page={TL.page} onSort={() => setSheet('sort')} onFilter={() => setSheet('filter')} setLayout={TL.setLayout} />)}
       <div key={s.activeTab} style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
@@ -263,12 +263,12 @@ export function MobileApp() {
         // in equal columns; the count is in the header
         <div className="mselbar" role="toolbar" aria-label={`Actions for ${s.sel.length} selected`}>
           <button className="btn primary big" onClick={() => setSheet('edit')}>Rate & tag</button>
-          {(() => { const ps = s.selPhotos, all = ps.length > 0 && ps.every(p => p.hidden)  // hide them from the library (or show them again)
-            return <button className="btn big" onClick={() => s.hidePhotos(s.sel, !all)}>{all ? 'Unhide' : 'Hide'}</button> })()}
-          <button className="btn big" title="Collect them to place into a series' Strip later" onClick={() => { const n = tray.add(selectionIds(s.items.map(x => x.id), s.sel)); s.toast(n ? `${n} added to the tray · open a series as Strip to place them` : 'Already in the tray') }}>Tray</button>
           {(() => { const ids = selectionIds(s.items.map(x => x.id), s.sel)  // only the selected photos
             // fix 1: the same device picker as the photo page (devices by name, the last one used preselected)
             return <EditOnDevice ids={ids} start={ids[0]} series={list.series} title={list.title} label="darktable" className="btn big" /> })()}
+          {s.sel.length === 1 && (() => { const p = s.items.find(x => x.id === s.sel[0])  // the one selected photo's page
+            return p ? <button className="btn big" onClick={() => openPhoto(p)}>Open</button> : null })()}
+          <button className="btn big" aria-haspopup="dialog" onClick={() => setSheet('more')}>More</button>
         </div>
       )}
       {(onLib || (tab === 'folders' && !devices && board == null) || (photo != null && !devices)) && (s.libCanUndo || s.libCanRedo) && !s.toastAct && (
@@ -299,6 +299,22 @@ export function MobileApp() {
       }} />}
       {sheet === 'sort' && <Sheet title="Sort" onClose={() => setSheet('')}><SortPanel /></Sheet>}
       {sheet === 'filter' && <Sheet title="Filters" onClose={() => setSheet('')}><FilterPanel /></Sheet>}
+      {sheet === 'more' && (() => {  // 4 Dec: the selection's less used actions
+        const ps = s.selPhotos, hidden = ps.length > 0 && ps.every(p => p.hidden), allSel = s.items.length > 0 && s.sel.length >= s.items.length
+        const close = () => setSheet('')
+        return <Sheet title={`${s.sel.length} selected`} onClose={close}>
+          <button className="btn big" onClick={() => { if (allSel) s.setSel([]); else s.selectAll(); close() }}>{allSel ? 'Select none' : 'Select all'}</button>
+          {!allSel && <button className="btn big" onClick={() => { s.setSel([]); close() }}>Select none</button>}
+          <button className="btn big" onClick={() => { s.hidePhotos(s.sel, !hidden); close() }}>{hidden ? 'Unhide' : 'Hide from the library'}</button>
+          {(() => {  // 4 Dec (owner): show when the selected photos are already in the tray; then the button takes them out
+            const inTray = new Set(tray.get()), there = s.sel.filter(id => inTray.has(id)).length, allIn = there > 0 && there === s.sel.length
+            return allIn
+              ? <button className="btn big" aria-pressed="true" onClick={() => { tray.remove(s.sel); s.toast(`${there} taken out of the tray`); close() }}>✓ In the tray · take out</button>
+              : <button className="btn big" onClick={() => { const n = tray.add(selectionIds(s.items.map(x => x.id), s.sel)); s.toast(`${n} added to the tray · open a series as Strip to place them`); close() }}>
+                  Add to the tray{there > 0 ? ` (${there} already in it)` : ''}</button>
+          })()}
+        </Sheet>
+      })()}
       {sheet === 'edit' && <Sheet title={`${s.selPhotos.length} photos`} onClose={() => setSheet('')}>
         <RatingLabels photos={s.selPhotos} big />
         <SeriesPicker ids={s.sel} />
