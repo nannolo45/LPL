@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS transfer_items (
 
 LIVE = ("queued", "running", "stopping")
 SAMPLE_SECONDS = 90          # how far back the progress samples for the estimate go
+ENDED = ("stopped", "done", "cancelled", "resumed")  # a transfer in one of these never runs again
 CAPS_KNOWN = ("batch", "cancel", "open")
 
 router = APIRouter()
@@ -229,6 +230,10 @@ def on_heartbeat(c, aid: str, body: Dict[str, Any], out: List[dict], now: float)
         if j["id"] in listed:   # handed out again (never reported done for a long time) while the device still has it
             out.remove(j)
             continue
+        if t["state"] in ENDED:   # 4 Dec: a transfer that already ended (stopped on the phone, done...) is never run again
+            out.remove(j)
+            c.execute("UPDATE jobs SET status='stopped' WHERE id=? AND status IN ('queued','taken')", (j["id"],))
+            continue
         if t["state"] == "queued":
             live = [x for x in _live(c, aid) if x["job_id"] != j["id"]]
             c.execute("UPDATE transfers SET state='running', agent_id=?, started=?, run=? WHERE job_id=?",
@@ -290,6 +295,14 @@ def on_heartbeat(c, aid: str, body: Dict[str, Any], out: List[dict], now: float)
     jobs = [t["job_id"] for t in c.execute(
         "SELECT job_id, state FROM transfers WHERE agent_id=? AND cancel=1 AND state IN ('running','stopping','stopped')", (aid,)).fetchall()
         if t["state"] != "stopped" or (t["job_id"] in listed and str(listed[t["job_id"]].get("state") or "") not in ("stopped", "done", "failed"))]
+    # 4 Dec: a job the device still runs (or keeps queued) although its transfer here already ended, whatever its
+    # cancel flag: a stop made on the phone leaves cancel=0, so without this the phone was never told and ran it again
+    for jid, rep in listed.items():
+        if jid in jobs or str(rep.get("state") or "") not in ("queued", "running"):
+            continue
+        t = c.execute("SELECT state FROM transfers WHERE job_id=? AND agent_id=?", (jid, aid)).fetchone()
+        if t and t["state"] in ENDED:
+            jobs.append(jid)
     photos = [r["photo_id"] for r in c.execute(
         "SELECT DISTINCT i.photo_id FROM transfer_items i JOIN transfers t ON t.job_id=i.job_id"
         " WHERE t.agent_id=? AND t.state IN ('running','stopping') AND i.state='skipping' ORDER BY i.photo_id", (aid,)).fetchall()]
