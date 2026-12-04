@@ -51,6 +51,13 @@ test('frames inside frames: the path goes through the frames that hold it', () =
 })
 
 test("the edit job's payload carries the nested name", () => {
-  assert.deepEqual(editPayload([9, 7], undefined, 'Grecia/Atene/02'), { ids: [9, 7], title: 'Grecia/Atene/02' })
+  assert.deepEqual(editPayload([9, 7], undefined, 'Grecia/Atene/02'), { ids: [9, 7], title: 'Grecia/Atene/02', place: ['Grecia', 'Atene', '02'] })
   assert.deepEqual(editPayload([9], 2, null), { ids: [9], version: 2 })
+})
+
+test('R21: the job carries where the photos were sent from as a list of names', () => {
+  assert.deepEqual(editPayload([1, 2], undefined, 'Grecia/Atene/Bnw/02'), { ids: [1, 2], title: 'Grecia/Atene/Bnw/02', place: ['Grecia', 'Atene', 'Bnw', '02'] })
+  assert.deepEqual(editPayload([1], undefined, '2026/2026-11-28_Safelight').place, ['2026', '2026-11-28_Safelight'])
+  assert.equal('place' in editPayload([1], 3, null), false)
+  assert.equal('place' in editPayload([1], undefined, ' / '), false)
 })

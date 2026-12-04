@@ -9,7 +9,7 @@ const tail = '#Intent;scheme=lpldt;package=app.dtandroid;S.browser_fallback_url=
 
 test('link: the exact format', () => {
   assert.equal(phoneEditLink({ origin, ids: [12, 7, 31], start: 7, series: 4, title: 'Lake & hills/2024' }),
-    'intent://edit?server=http%3A%2F%2F192.0.2.10%3A8080&ids=12,7,31&start=7&series=4&title=Lake%20%26%20hills%2F2024' + tail)
+    'intent://edit?server=http%3A%2F%2F192.0.2.10%3A8080&ids=12,7,31&start=7&series=4&title=Lake%20%26%20hills%2F2024&place=Lake%20%26%20hills%2F2024' + tail)
 })
 
 test('link: series and title only when known', () => {
