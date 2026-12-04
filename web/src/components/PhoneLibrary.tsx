@@ -405,7 +405,7 @@ export function PhonePhotos({ pg, selecting, onOpen, onLong, seriesName }: {
         {!s.loading && !s.items.length && <div className="muted" style={{ padding: 30, textAlign: 'center' }}>No photos match.</div>}
         <div id="m-sentinel" style={{ height: 1 }} />
       </div>
-      {gridType && <PerRowControl perRow={L.perRow} setPerRow={L.setPerRow} max={L.max} />}
+      {gridType && !selecting && <PerRowControl perRow={L.perRow} setPerRow={L.setPerRow} max={L.max} />}
     </div>
   )
 }
