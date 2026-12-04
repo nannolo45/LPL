@@ -8,7 +8,9 @@ Optional, not part of `npm test`: needs the Python package `playwright` and Goog
 
     python web/tests/phone-ui-shots.py <python with server/requirements.txt> <folder for screenshots> [before|after]
 
-Starts LPL on a throwaway folder of generated JPEGs (plain colours, several shapes) in three folders."""
+Starts LPL on a throwaway folder of generated JPEGs (plain colours, several shapes) in three folders.
+A fourth argument "strip" takes only the Strip of a series folder with a subfolder (docs/strip-edit-nest.md): the folder
+"Grecia" holds the strip "Mykonos" and the subfolder "Atene" with the strips "01", "02", "03"; two photos are hidden."""
 import json
 import os
 import shutil
@@ -51,7 +53,38 @@ for i in range(%d):
 """ % N
 
 
-def main(py: str, shots: Path, tag: str) -> None:
+def strip_folder(ph, call, ids, shot) -> None:
+    """13: the Strip of "Grecia" (header, a subfolder heading, frame rows); 13b: a frame's ⋯ menu; 13c: the header's ⋯."""
+    g = call("POST", "/api/series-folders", {"name": "Grecia"})["id"]
+    a = call("POST", "/api/series-folders", {"name": "Atene", "parent_id": g})["id"]
+    call("POST", "/api/series", {"name": "Mykonos", "ids": ids[30:36], "folder_id": g})
+    for k, n in enumerate(["01", "02", "03"]):
+        call("POST", "/api/series", {"name": n, "ids": ids[k * 8 + 4:k * 8 + 10], "folder_id": a})
+    call("POST", "/api/photos/hide", {"ids": ids[5:7], "hidden": True})
+    ph.reload()
+    expect(ph.locator(".mgrid button").first).to_be_visible(timeout=15000)
+    ph.locator(".mtabs button", has_text="Series").first.click()
+    ph.locator(".card").filter(has_text="Grecia").get_by_role("button", name="Open", exact=True).click()
+    ph.wait_for_timeout(800)
+    seg = ph.locator(".sv-seg button", has_text="Strip")
+    if not seg.count():
+        seg = ph.get_by_role("button", name="Strip", exact=True)
+    seg.first.click()
+    expect(ph.locator(".strip .lane").first).to_be_visible(timeout=10000)
+    if ph.locator(".strip-hint-x").count():
+        ph.locator(".strip-hint-x").click()
+    shot("13-strip-folder")
+    ph.locator('section.lane[aria-label="02"] .lane-more').click()
+    shot("13b-strip-frame-menu")
+    ph.get_by_role("menuitem", name="Edit in darktable").click()  # the same device picker as the rest of the phone UI
+    expect(ph.get_by_role("dialog", name="Edit in darktable on")).to_be_visible(timeout=5000)
+    ph.get_by_role("button", name="Cancel").click()
+    ph.wait_for_timeout(300)
+    ph.locator(".sv-head .sv-more").click()
+    shot("13c-strip-head-menu")
+
+
+def main(py: str, shots: Path, tag: str, only: str = "") -> None:
     """Screenshots of every phone screen at 360 x 800, device pixel ratio 3, named <screen>-<tag>.png."""
     shots.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="lpl-phoneui-"))
@@ -100,6 +133,10 @@ def main(py: str, shots: Path, tag: str) -> None:
             def tabbar(name):
                 ph.locator(".mtabs button", has_text=name).first.click()
 
+            if only == "strip":
+                strip_folder(ph, call, ids, shot)
+                browser.close()
+                return
             shot("01-library-grid")
             menu("Select…")
             tiles = ph.locator(".mgrid button")
@@ -150,6 +187,8 @@ def main(py: str, shots: Path, tag: str) -> None:
             ph.locator(".mtabs-tabs").click()
             expect(ph.locator(".mtabcard").first).to_be_visible()
             shot("12-tabs")
+            ph.keyboard.press("Escape")
+            strip_folder(ph, call, ids, shot)
             browser.close()
     finally:
         srv.terminate()
@@ -158,4 +197,4 @@ def main(py: str, shots: Path, tag: str) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], Path(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else "after")
+    main(sys.argv[1], Path(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else "after", sys.argv[4] if len(sys.argv) > 4 else "")

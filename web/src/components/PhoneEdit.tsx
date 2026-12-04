@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect, useRef, useState } from 'react'
+import { nestedName } from '../stripedit'
 import { useStore } from '../store'
 import { inShell, isAndroidBrowser, phoneEditLink } from '../devices'
 
@@ -7,7 +8,9 @@ import { inShell, isAndroidBrowser, phoneEditLink } from '../devices'
 export function useListTitle(): { series: number | null; title: string | null } {
   const s = useStore()
   const sid = s.filters.series ?? null
-  if (sid != null) return { series: sid, title: s.series.find(x => x.id === sid)?.name ?? null }
+  // the full nested name ("Grecia/Atene/02"), as everywhere a series is sent to darktable (docs/strip-edit-nest.md)
+  if (sid != null) return { series: sid, title: nestedName({ kind: 'series', id: sid }, s.series, s.seriesFolders) || null }
+  if (s.filters.series_folder != null) return { series: null, title: nestedName({ kind: 'folder', id: s.filters.series_folder }, s.series, s.seriesFolders) || null }
   if (s.filters.folder) return { series: null, title: s.filters.folder.split('/').pop() || null }
   return { series: null, title: s.filters.tag ?? null }
 }

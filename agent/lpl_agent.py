@@ -1837,7 +1837,10 @@ class Agent:
         kind, ids = job["kind"], [str(i) for i in (job.get("payload") or {}).get("ids") or []]
         if (job.get("payload") or {}).get("all"):
             ids = list(self.items.keys())
-        log.info("job %s %s %s", job["id"], kind, ids)
+        # "title": the nested name of what was sent ("Grecia/Atene/02", docs/strip-edit-nest.md). darktable sees the
+        # same path as the series tag in the XMP (series|Grecia|Atene|02, a tag tree in its collections module).
+        title = (job.get("payload") or {}).get("title")
+        log.info("job %s %s %s%s", job["id"], kind, ids, " (%s)" % title if title else "")
         if kind == "shared-update":  # held until darktable is closed; tick() applies it and reports it done
             self.shared.hold(job)
             return

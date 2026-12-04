@@ -14,7 +14,7 @@ const store = {
   get: (k: string) => { try { return localStorage.getItem(k) } catch { return null } },
   set: (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* ignore */ } },
 }
-type Handoff = { ids: number[]; start: number; series?: number | null; title?: string | null; version?: number | null
+export type Handoff = { ids: number[]; start: number; series?: number | null; title?: string | null; version?: number | null
   /** the photos the job checks out on the device; default ids. The photo page sends only its photo: ids is the list,
    *  which only the app link carries (as the filmstrip, fetched when opened) */
   jobIds?: number[] }
@@ -36,7 +36,7 @@ export function useEditTarget(floating = false) {
     const app = !!a && isPhoneAgent(a) && ph.available ? h : null
     setSt({ text: editStatus(key, s.agents), app })
     window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setSt(null), app ? 12000 : 6000)
-    s.editOn(editJobIds(h), key, h.version ?? undefined)
+    s.editOn(editJobIds(h), key, h.version ?? undefined, h.title ?? null)
   }
   const status = <>
     {st && (!floating || st.app) && <span className={floating ? 'toast row' : 'small pp-status'} role="status"
