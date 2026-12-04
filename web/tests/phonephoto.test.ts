@@ -2,7 +2,7 @@
 // Tests for the phone's photo page (src/phonephoto.ts): npm test.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { defaultEditTarget, detailsSummary, editChoices, editStatus, editTargetLine, lookWord, metaLine, positionLabel, readSections, rejectTap, seriesSummary, starTap, swipeStep, tagsSummary } from '../src/phonephoto.ts'
+import { defaultEditTarget, detailsSummary, editChoices, editJobIds, editStatus, editTargetLine, lookWord, metaLine, positionLabel, readSections, rejectTap, seriesSummary, starTap, swipeStep, tagsSummary } from '../src/phonephoto.ts'
 
 const pc = (id: string, name: string, online: boolean, last_seen = 0) => ({ id, name, os: 'windows', online, last_seen })
 const app = (id: string, name: string, online: boolean) => ({ id, name, os: 'android', online, last_seen: 0 })
@@ -77,4 +77,10 @@ test('swipe, position and meta line', () => {
   assert.equal(metaLine({ taken: '2026-06-14T10:22:00', camera: 'X-T5', focal: 23, aperture: 2, exposure: 1 / 250, iso: 200 }),
     'Sun 14 Jun 2026 10:22 · X-T5 · 23 mm · f/2 · 1/250 · ISO 200')
   assert.equal(metaLine({ taken: null, camera: null, focal: null, aperture: null, exposure: null, iso: null }), '')
+})
+
+test('edit job from the photo page checks out only that photo, not the list (4 Dec bug: 300 photos sent)', () => {
+  const list = Array.from({ length: 300 }, (_, i) => i + 1)
+  assert.deepEqual(editJobIds({ ids: list, jobIds: [42] }), [42])
+  assert.deepEqual(editJobIds({ ids: [3, 5] }), [3, 5])  // a selection: all selected photos
 })

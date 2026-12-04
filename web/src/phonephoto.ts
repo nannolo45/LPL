@@ -113,3 +113,9 @@ export function lookWord(info: { verdict?: string | null; toned?: number | boole
   const toned = info.override ? info.override.toned : info.toned
   return v === 'bnw' ? (toned ? 'B&W, toned' : 'B&W') : v === 'colour' ? 'colour' : v === 'unsure' ? 'unsure' : null
 }
+
+/** The photos an "Edit in darktable" job checks out on the chosen device: jobIds when given (the photo page: only its
+ *  photo; the list goes only into the app link as the filmstrip), else ids (a selection). */
+export function editJobIds(h: { ids: number[]; jobIds?: number[] }): number[] {
+  return h.jobIds ?? h.ids
+}
