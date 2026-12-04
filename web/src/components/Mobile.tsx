@@ -237,6 +237,8 @@ export function MobileApp() {
       {onLib && (selecting
         ? <div className="mview">
             <span className="grow" style={{ fontWeight: 600 }}>{s.sel.length} selected</span>
+            {s.sel.length === 1 && (() => { const p = s.items.find(x => x.id === s.sel[0])  // 4 Dec: open the one selected photo's page
+              return p ? <button className="btn big" onClick={() => openPhoto(p)}>Open</button> : null })()}
             {s.sel.length > 0  // 4 Dec: clear the selection and keep selecting (Done also leaves select mode)
               ? <button className="btn big" onClick={() => s.setSel([])}>None</button>
               : <button className="btn big" onClick={() => s.selectAll()}>All</button>}

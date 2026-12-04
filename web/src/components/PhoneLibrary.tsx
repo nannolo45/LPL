@@ -230,16 +230,19 @@ function usePress(selecting: boolean, onOpen: (p: Photo) => void, onLong: (p: Ph
     const tstart = (e: TouchEvent) => { if (e.touches.length > 1) { window.clearTimeout(timer.current); endDrag() } }
     const pmove = (e: PointerEvent) => { if (drag.current && e.pointerType !== 'touch') track(e.clientX, e.clientY) }
     const up = () => endDrag()
+    // 4 Dec (owner: drag didn't select): Android sends pointercancel for a touch as soon as the finger moves, even when
+    // touchmove is prevented, so a touch drag ends only with touchend/touchcancel, never with pointercancel
+    const pcancel = (e: PointerEvent) => { if (e.pointerType !== 'touch') endDrag() }  // also used for pointerup
     el.addEventListener('touchmove', tmove, { passive: false })
     el.addEventListener('touchstart', tstart, { passive: true })
     window.addEventListener('pointermove', pmove)
-    window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up)
+    window.addEventListener('pointerup', pcancel); window.addEventListener('pointercancel', pcancel)
     window.addEventListener('touchend', up); window.addEventListener('touchcancel', up)
     return () => {
       endDrag()
       el.removeEventListener('touchmove', tmove); el.removeEventListener('touchstart', tstart)
       window.removeEventListener('pointermove', pmove)
-      window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up)
+      window.removeEventListener('pointerup', pcancel); window.removeEventListener('pointercancel', pcancel)
       window.removeEventListener('touchend', up); window.removeEventListener('touchcancel', up)
     }
   }, [])

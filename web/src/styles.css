@@ -1124,3 +1124,7 @@ section.lane[data-hot="frame"] .lane-h::after { content: "Into this frame"; }
 .mhead-tabname { cursor: pointer; }
 .mhead-tab[role=button] { cursor: pointer; }
 .gest-row { gap: 8px; } .gest-row select { max-width: 58%; }
+
+/* 4 Dec: a long press on a photo must not start the browser's image drag or callout (it cancelled drag-to-select) */
+.mphotos [data-pid] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.mphotos [data-pid] img { -webkit-user-drag: none; user-drag: none; pointer-events: none; }
