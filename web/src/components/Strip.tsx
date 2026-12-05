@@ -918,18 +918,31 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
   }
   const editItem = (ids: number[], title: string, series: number | null = null): MenuItem =>
     ({ label: 'Edit in darktable', disabled: !ids.length, onClick: () => sendToDarktable(ids, title, series) })
-  /** a lane: a series of the folder ("Grecia/Atene/02"), or a frame of this series (its path through the frames) */
-  const laneEdit = (l: Lane): MenuItem => {
-    const ids = idsOfLanes([l.key], shownOf)
+  /** a lane's place: a series of the folder ("Grecia/Atene/02"), or a frame of this series (its path through the frames) */
+  const lanePlace = (l: Lane): string => {
     if (l.series) {
       const p = seriesParts(s.series, s.seriesFolders, l.series.id)
-      return editItem(ids, nestJoin(p.length ? p : [...targetParts, l.label]), l.series.id)
+      return nestJoin(p.length ? p : [...targetParts, l.label])
     }
-    if (l.key === 'all') return editItem(ids, nestJoin(targetParts), target.kind === 'series' ? target.id : null)
+    if (l.key === 'all') return nestJoin(targetParts)
     const rows = data?.ftree || []
     const i = rows.findIndex(r => r.lane === l.key)
     const above = i >= 0 ? headingsAbove(rows, i).map(r => (data?.fgroups || []).find(g => g.id === r.frame)?.label) : []
-    return editItem(ids, nestJoin([...targetParts, ...above, l.label]))
+    return nestJoin([...targetParts, ...above, l.label])
+  }
+  const laneEdit = (l: Lane): MenuItem => {
+    const ids = idsOfLanes([l.key], shownOf)
+    return editItem(ids, lanePlace(l), l.series ? l.series.id : l.key === 'all' && target.kind === 'series' ? target.id : null)
+  }
+  /** P9g: the selection's place: the lane its photos are in (the names they share when they lie in several), not the open
+   *  folder or series; selPlace(["Grecia","Athens","Bnw","02"]) for photos of strip 02 opened from Grecia */
+  const selPlace = (): string => {
+    const keys = [...new Set(selHere.map(id => laneOf.get(id)).filter((k): k is string => !!k))]
+    const places = keys.map(k => lanes.find(l => l.key === k)).filter((l): l is Lane => !!l).map(l => lanePlace(l).split('/'))
+    if (!places.length) return nestJoin(targetParts) || name
+    const common: string[] = []
+    for (let i = 0; i < places[0].length && places.every(p => p[i] === places[0][i]); i++) common.push(places[0][i])
+    return nestJoin(common) || nestJoin(targetParts) || name
   }
   /** a subfolder heading: every strip inside it, in the order shown */
   const groupEdit = (fid: number): MenuItem => {
@@ -1124,8 +1137,8 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
           <button className="btn" title="Full screen (or double-tap / double-click a photo)" onClick={() => openFull(selectionIds(all.map(p => p.id), selHere)[0])}>{phone ? 'Full screen' : 'View full screen'}</button>
           {phone && !s.isLocal
             // the phone: one "Edit in darktable", the device picker first (this phone's app is one of the devices)
-            ? (() => { const ids = selectionIds(all.map(p => p.id), selHere); return <EditOnDevice ids={ids} start={ids[0]} series={isFolder ? null : target.id} title={nestJoin(targetParts) || name} className="btn" label="Edit in darktable" /> })()
-            : <button className="btn" onClick={() => s.editInDarktable(selectionIds(all.map(p => p.id), selHere), undefined, nestJoin(targetParts) || name)}>Edit in darktable</button>}
+            ? (() => { const ids = selectionIds(all.map(p => p.id), selHere); return <EditOnDevice ids={ids} start={ids[0]} series={isFolder ? null : target.id} title={selPlace()} className="btn" label="Edit in darktable" /> })()
+            : <button className="btn" onClick={() => s.editInDarktable(selectionIds(all.map(p => p.id), selHere), undefined, selPlace())}>Edit in darktable</button>}
           <button className="btn" title={`Hide from the library, the board and the strip (${keysOf('hide')[0] || 'no key'})`} onClick={toggleHidden}>{selHere.every(id => byId.get(id)?.hidden) ? 'Unhide' : 'Hide'}</button>
           <button className="btn" title={`Take out of ${where}; the files stay (${keysOf('boardDelete').join(', ') || 'no key'})`} onClick={removeSel}>Remove from series</button>
         </div>

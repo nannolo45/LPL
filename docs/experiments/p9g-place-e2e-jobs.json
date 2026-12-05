@@ -1,0 +1,230 @@
+{
+ "server": "http://127.0.0.1:48247",
+ "jobs": [
+  {
+   "case": "phone:strip-lane-02",
+   "job": {
+    "id": 1,
+    "kind": "edit",
+    "payload": {
+     "ids": [
+      4,
+      5,
+      8
+     ],
+     "title": "Grecia/Athens/Bnw/02",
+     "place": [
+      "Grecia",
+      "Athens",
+      "Bnw",
+      "02"
+     ],
+     "open": true
+    }
+   },
+   "server_caps": [
+    "versions",
+    "exports",
+    "upload_id",
+    "shared",
+    "luts",
+    "device_tokens",
+    "place"
+   ]
+  },
+  {
+   "case": "phone:strip-lane-02-again",
+   "job": {
+    "id": 2,
+    "kind": "edit",
+    "payload": {
+     "ids": [
+      4,
+      5,
+      8
+     ],
+     "title": "Grecia/Athens/Bnw/02",
+     "place": [
+      "Grecia",
+      "Athens",
+      "Bnw",
+      "02"
+     ],
+     "open": true
+    }
+   },
+   "server_caps": [
+    "versions",
+    "exports",
+    "upload_id",
+    "shared",
+    "luts",
+    "device_tokens",
+    "place"
+   ]
+  },
+  {
+   "case": "phone:strip-select-02",
+   "job": {
+    "id": 3,
+    "kind": "edit",
+    "payload": {
+     "ids": [
+      4
+     ],
+     "title": "Grecia/Athens/Bnw/02",
+     "place": [
+      "Grecia",
+      "Athens",
+      "Bnw",
+      "02"
+     ],
+     "open": true
+    }
+   },
+   "server_caps": [
+    "versions",
+    "exports",
+    "upload_id",
+    "shared",
+    "luts",
+    "device_tokens",
+    "place"
+   ]
+  },
+  {
+   "case": "phone:folder-select",
+   "job": {
+    "id": 4,
+    "kind": "edit",
+    "payload": {
+     "ids": [
+      1
+     ],
+     "title": "2026/2026-05-11_Acropoli (su film)_Noel Rojo",
+     "place": [
+      "2026",
+      "2026-05-11_Acropoli (su film)_Noel Rojo"
+     ],
+     "open": true
+    }
+   },
+   "server_caps": [
+    "versions",
+    "exports",
+    "upload_id",
+    "shared",
+    "luts",
+    "device_tokens",
+    "place"
+   ]
+  },
+  {
+   "case": "phone:photo-page",
+   "job": {
+    "id": 5,
+    "kind": "edit",
+    "payload": {
+     "ids": [
+      7
+     ],
+     "title": "2026/2026-05-11_Acropoli (su film)_Noel Rojo",
+     "place": [
+      "2026",
+      "2026-05-11_Acropoli (su film)_Noel Rojo"
+     ],
+     "open": true
+    }
+   },
+   "server_caps": [
+    "versions",
+    "exports",
+    "upload_id",
+    "shared",
+    "luts",
+    "device_tokens",
+    "place"
+   ]
+  },
+  {
+   "case": "phone:photo-page",
+   "job": {
+    "id": 6,
+    "kind": "edit",
+    "payload": {
+     "ids": [
+      7
+     ],
+     "title": "2026/2026-05-11_Acropoli (su film)_Noel Rojo",
+     "place": [
+      "2026",
+      "2026-05-11_Acropoli (su film)_Noel Rojo"
+     ],
+     "open": true
+    }
+   },
+   "server_caps": [
+    "versions",
+    "exports",
+    "upload_id",
+    "shared",
+    "luts",
+    "device_tokens",
+    "place"
+   ]
+  },
+  {
+   "case": "desktop:strip-lane-02",
+   "job": {
+    "id": 7,
+    "kind": "edit",
+    "payload": {
+     "ids": [
+      4,
+      5,
+      8
+     ],
+     "title": "Grecia/Athens/Bnw/02",
+     "place": [
+      "Grecia",
+      "Athens",
+      "Bnw",
+      "02"
+     ],
+     "open": true
+    }
+   },
+   "server_caps": [
+    "versions",
+    "exports",
+    "upload_id",
+    "shared",
+    "luts",
+    "device_tokens",
+    "place"
+   ]
+  }
+ ],
+ "links": [
+  {
+   "case": "phone:strip-lane-02",
+   "link": "intent://edit?server=http%3A%2F%2F127.0.0.1%3A48247&ids=4,5,8&start=4&series=2&title=Grecia%2FAthens%2FBnw%2F02&place=Grecia%2FAthens%2FBnw%2F02#Intent;scheme=lpldt;package=app.dtandroid;S.browser_fallback_url=http%3A%2F%2F127.0.0.1%3A48247%2Fandroid-app.html;end"
+  },
+  {
+   "case": "phone:strip-lane-02-again",
+   "link": "intent://edit?server=http%3A%2F%2F127.0.0.1%3A48247&ids=4,5,8&start=4&series=2&title=Grecia%2FAthens%2FBnw%2F02&place=Grecia%2FAthens%2FBnw%2F02#Intent;scheme=lpldt;package=app.dtandroid;S.browser_fallback_url=http%3A%2F%2F127.0.0.1%3A48247%2Fandroid-app.html;end"
+  },
+  {
+   "case": "phone:strip-select-02",
+   "link": "intent://edit?server=http%3A%2F%2F127.0.0.1%3A48247&ids=4&start=4&title=Grecia%2FAthens%2FBnw%2F02&place=Grecia%2FAthens%2FBnw%2F02#Intent;scheme=lpldt;package=app.dtandroid;S.browser_fallback_url=http%3A%2F%2F127.0.0.1%3A48247%2Fandroid-app.html;end"
+  },
+  {
+   "case": "phone:folder-select",
+   "link": "intent://edit?server=http%3A%2F%2F127.0.0.1%3A48247&ids=1&start=1&title=2026%2F2026-05-11_Acropoli%20(su%20film)_Noel%20Rojo&place=2026%2F2026-05-11_Acropoli%20(su%20film)_Noel%20Rojo#Intent;scheme=lpldt;package=app.dtandroid;S.browser_fallback_url=http%3A%2F%2F127.0.0.1%3A48247%2Fandroid-app.html;end"
+  },
+  {
+   "case": "phone:photo-page",
+   "link": "intent://edit?server=http%3A%2F%2F127.0.0.1%3A48247&ids=1,7,6,4,5,8,3,2&start=7&title=2026%2F2026-05-11_Acropoli%20(su%20film)_Noel%20Rojo&place=2026%2F2026-05-11_Acropoli%20(su%20film)_Noel%20Rojo#Intent;scheme=lpldt;package=app.dtandroid;S.browser_fallback_url=http%3A%2F%2F127.0.0.1%3A48247%2Fandroid-app.html;end"
+  }
+ ]
+}
