@@ -25,3 +25,12 @@ NAS folder or a number:
 - Every send path names its place: a device chosen in the sheet or picker (phone tray, photo page, Versions) and "Edit on this
   phone" fall back to where the list is (series / series folder / library folder), as the desktop button already did; a tag list
   has a title but no place (`place: null`); the Board's phone link no longer sends the bare series name.
+
+## P9g
+- End-to-end check `web/tests/place-e2e-check.py` (real server, built web UI in headless Chrome at phone and desktop size,
+  a fake phone heartbeating with the app's caps): every send path hands the phone the place; log and captured jobs in
+  `docs/experiments/p9g-place-e2e.*`.
+- A strip's selection bar sends the place of the strip its photos are in (the names they share when they come from several
+  strips), not the folder or series the Strip view was opened from.
+- The place was lost in the app (darktable-android P9g): its own hand-off after a job had copied the photos noted an empty
+  place, which dropped the job's place.

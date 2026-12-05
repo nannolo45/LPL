@@ -1,0 +1,32 @@
+fixture lanes: ['01', '02']
+PASS phone:strip-lane-02: the phone got a job (1)
+PASS phone:strip-lane-02: its place is ['Grecia', 'Athens', 'Bnw', '02'] (got [['Grecia', 'Athens', 'Bnw', '02']])
+PASS phone:strip-lane-02: server_caps lists place
+PASS phone:strip-lane-02-again: the phone got a job (1)
+PASS phone:strip-lane-02-again: its place is ['Grecia', 'Athens', 'Bnw', '02'] (got [['Grecia', 'Athens', 'Bnw', '02']])
+PASS phone:strip-lane-02-again: server_caps lists place
+PASS phone:strip-select-02: the phone got a job (1)
+PASS phone:strip-select-02: its place is ['Grecia', 'Athens', 'Bnw', '02'] (got [['Grecia', 'Athens', 'Bnw', '02']])
+PASS phone:strip-select-02: server_caps lists place
+PASS phone:folder-select: the phone got a job (1)
+PASS phone:folder-select: its place is ['2026', '2026-05-11_Acropoli (su film)_Noel Rojo'] (got [['2026', '2026-05-11_Acropoli (su film)_Noel Rojo']])
+PASS phone:folder-select: server_caps lists place
+PASS phone:photo-page: the phone got a job (1)
+PASS phone:photo-page: its place is ['2026', '2026-05-11_Acropoli (su film)_Noel Rojo'] (got [['2026', '2026-05-11_Acropoli (su film)_Noel Rojo']])
+PASS phone:photo-page: server_caps lists place
+PASS desktop:strip-lane-02: the phone got a job (1)
+PASS desktop:strip-lane-02: its place is ['Grecia', 'Athens', 'Bnw', '02'] (got [['Grecia', 'Athens', 'Bnw', '02']])
+PASS desktop:strip-lane-02: server_caps lists place
+PASS phone:strip-lane-02: the hand-off link carries place= (intent://edit?server=http%3A%2F%2F127.0.0.1%3A48247&ids=4,5,…)
+PASS phone:strip-lane-02-again: the hand-off link carries place= (intent://edit?server=http%3A%2F%2F127.0.0.1%3A48247&ids=4,5,…)
+PASS phone:strip-select-02: the hand-off link carries place= (intent://edit?server=http%3A%2F%2F127.0.0.1%3A48247&ids=4&st…)
+PASS phone:folder-select: the hand-off link carries place= (intent://edit?server=http%3A%2F%2F127.0.0.1%3A48247&ids=1&st…)
+PASS phone:photo-page: the hand-off link carries place= (intent://edit?server=http%3A%2F%2F127.0.0.1%3A48247&ids=1,7,…)
+
+23 checks, 0 failed
+
+# Before the P9g fix (web of main 230f1ad, same harness, case phone:strip-select-02):
+#   POST /api/jobs {"kind":"edit","payload":{"ids":[4],"title":"Grecia","place":["Grecia"]},"agent_id":"android-e2e-phone"}
+#   -> the selection bar of a strip opened from the folder Grecia sent the open folder, not the strip 02 the photo is in.
+# Every other path (lane menu, resend, folder selection, photo page, desktop lane menu, the hand-off links) carried the
+# right place already; the server (230f1ad) handed it out with server_caps listing "place". Not scripted: the tray.
