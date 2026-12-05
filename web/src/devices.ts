@@ -147,7 +147,7 @@ export function selectionIds(list: number[], sel: number[]): number[] {
 /** The link that opens the darktable phone app on these photos ("Edit on this phone").
  *  ids: the list in display order; start: the photo to open first. More than PHONE_LINK_MAX photos:
  *  the ones around start. Never carries the password or the login cookie. */
-export function phoneEditLink(o: { origin: string; ids: number[]; start: number; series?: number | null; title?: string | null; version?: number | null }): string {
+export function phoneEditLink(o: { origin: string; ids: number[]; start: number; series?: number | null; title?: string | null; version?: number | null; place?: string | null }): string {
   let ids = o.ids.includes(o.start) ? o.ids : [o.start, ...o.ids]
   if (ids.length > PHONE_LINK_MAX) {
     const k = ids.indexOf(o.start)
@@ -157,7 +157,10 @@ export function phoneEditLink(o: { origin: string; ids: number[]; start: number;
   let q = `server=${encodeURIComponent(o.origin)}&ids=${ids.join(',')}&start=${o.start}`
   if (o.version != null) q += `&version=${o.version}`  // R17: the version to open first (default: the cover)
   if (o.series != null) q += `&series=${o.series}`
-  if (o.title) q += `&title=${encodeURIComponent(o.title)}&place=${encodeURIComponent(o.title.split('/').map(x => x.trim()).filter(Boolean).join('/'))}`  // R21: place = the nested name
+  if (o.title) q += `&title=${encodeURIComponent(o.title)}`
+  // R21: place = the nested name; `place` (null = none) wins over the title: a tag list has a title but no place (P9e)
+  const place = (o.place === undefined ? o.title || '' : o.place || '').split('/').map(x => x.trim()).filter(Boolean).join('/')
+  if (place) q += `&place=${encodeURIComponent(place)}`
   const fallback = encodeURIComponent(o.origin + '/android-app.html')
   return `intent://edit?${q}#Intent;scheme=lpldt;package=app.dtandroid;S.browser_fallback_url=${fallback};end`
 }

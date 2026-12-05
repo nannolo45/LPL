@@ -70,7 +70,7 @@ function EditButton({ p, ids, version, sendOpen, setSendOpen }: {
   const target = t.target
   const go = (key: string | null) => {
     if (key == null) { s.editInDarktable([p.id]); return }  // local mode, or no device yet
-    t.edit(key, { ids, jobIds: [p.id], start: p.id, series: list.series, title: list.title, version })
+    t.edit(key, { ids, jobIds: [p.id], start: p.id, series: list.series, title: list.title, place: list.place, version })
   }
   const pick = (key: string) => {
     t.choose(key); setPicker(false)

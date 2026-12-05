@@ -76,7 +76,7 @@ export interface Store {
   editInDarktable: (ids: number[], version?: number, title?: string | null) => Promise<void>
   /** "Edit in darktable" with several devices: the photos waiting for the user to pick a device, and sending them to one. */
   devicePick: number[] | null; closeDevicePick: () => void
-  editOn: (ids: number[], agentId: string, version?: number, title?: string | null) => Promise<void>
+  editOn: (ids: number[], agentId: string, version?: number, title?: string | null, place?: string | null) => Promise<void>
   /** act: a button in the toast (e.g. Undo); the toast then stays a little longer */
   toast: (m: string, act?: ToastAct) => void; toastMsg: string; toastAct: ToastAct | null
   /** Undo / Redo of rating, colour labels, tags and hide in the library (Strip and the board have their own) */
@@ -327,19 +327,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch (e: any) { toast(e.message || String(e)) }
   }, [agents, toast, status, filters, series, seriesFolders])
 
-  const editOn = useCallback(async (ids: number[], agentId: string, version: number | undefined = pickVer.current, title: string | null | undefined = pickTitle.current) => {
+  const editOn = useCallback(async (ids: number[], agentId: string, version: number | undefined = pickVer.current, title: string | null | undefined = pickTitle.current, place?: string | null) => {
     setDevicePick(null)
     pickVer.current = undefined
     pickTitle.current = undefined
     try {
       localStorage.setItem('lpl.editDevice', agentId)
-      await api.job('edit', editPayload(ids, version, title), agentId)
+      // R21: a button that named no place sends from where the list is (as editInDarktable does); `place` null = none (a tag list)
+      if (title == null && place === undefined) title = contextPlace()
+      await api.job('edit', editPayload(ids, version, title, place), agentId)
       const ag = agents.find(a => a.id === agentId)
       const name = ag ? agentLabel(ag, agents) : agentId
       toast(ag && ag.online ? `Sending ${ids.length} photo${ids.length > 1 ? 's' : ''} to darktable on ${name}…`
         : `Queued. It opens in darktable as soon as ${name} is online.`)
     } catch (e: any) { toast(e.message || String(e)) }
-  }, [agents, toast])
+  }, [agents, toast, filters, series, seriesFolders])
 
   const reveal = useCallback((pid: number) => {
     api.photo(pid).then(p => {

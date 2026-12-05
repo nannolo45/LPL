@@ -1147,7 +1147,9 @@ def heartbeat(request: Request, body: Dict[str, Any] = Body(...)):
             c.execute("UPDATE jobs SET status='taken', taken=?, agent_id=?, attempts=COALESCE(attempts,0)+1 WHERE id=?",
                       (now, aid, j["id"]))
             payload = json.loads(j["payload"] or "{}")
-            if "place" in payload and "place" not in transfers.caps_of(c, aid):
+            # the caps of THIS heartbeat count (they are stored only after the jobs are handed out): a job waiting for a phone
+            # that announces `place` for the first time (app updated, or a new device row) must keep its place (P9e)
+            if "place" in payload and "place" not in (transfers.clean_caps(body.get("caps")) or transfers.caps_of(c, aid)):
                 payload = {k: v for k, v in payload.items() if k != "place"}  # R21: only for an app that announced the cap
             if j["kind"] == "render" and (j["attempts"] or 0) > 0:
                 payload = _render_left(c, j, payload)  # handed out again: not the photos rendered since it was made

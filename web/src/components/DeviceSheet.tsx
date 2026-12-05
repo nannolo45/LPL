@@ -15,6 +15,8 @@ const store = {
   set: (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* ignore */ } },
 }
 export type Handoff = { ids: number[]; start: number; series?: number | null; title?: string | null; version?: number | null
+  /** R21: where the photos are sent from (undefined = the title; null = none, a tag list) */
+  place?: string | null
   /** the photos the job checks out on the device; default ids. The photo page sends only its photo: ids is the list,
    *  which only the app link carries (as the filmstrip, fetched when opened) */
   jobIds?: number[] }
@@ -36,7 +38,7 @@ export function useEditTarget(floating = false) {
     const app = !!a && isPhoneAgent(a) && ph.available ? h : null
     setSt({ text: editStatus(key, s.agents), app })
     window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setSt(null), app ? 12000 : 6000)
-    s.editOn(editJobIds(h), key, h.version ?? undefined, h.title ?? null)
+    s.editOn(editJobIds(h), key, h.version ?? undefined, h.title ?? null, h.place)
   }
   const status = <>
     {st && (!floating || st.app) && <span className={floating ? 'toast row' : 'small pp-status'} role="status"
@@ -80,7 +82,7 @@ function DeviceSheet({ current, send, onPick, onClose }: {
 
 /** "Edit in darktable" for some photos (the selection bar, a version): the picker first, then the job goes to the
  *  device picked. Phone layout only, not in local mode. */
-export function EditOnDevice({ ids, start, version, series, title, label, className = 'btn big' }: Handoff & { label: string; className?: string }) {
+export function EditOnDevice({ ids, start, version, series, title, place, label, className = 'btn big' }: Handoff & { label: string; className?: string }) {
   const s = useStore()
   const t = useEditTarget(true)  // the store's toast says where it went; this only adds the app link
   const [open, setOpen] = useState(false)
@@ -89,7 +91,7 @@ export function EditOnDevice({ ids, start, version, series, title, label, classN
     <>
       <button className={className} aria-haspopup="dialog" onClick={() => setOpen(true)}>{label}</button>
       {t.status}
-      {open && <DeviceSheet current={t.target} send={false} onPick={key => { t.choose(key); setOpen(false); t.edit(key, { ids, start, version, series, title }) }}
+      {open && <DeviceSheet current={t.target} send={false} onPick={key => { t.choose(key); setOpen(false); t.edit(key, { ids, start, version, series, title, place }) }}
         onClose={() => setOpen(false)} />}
     </>
   )

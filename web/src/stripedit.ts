@@ -61,14 +61,18 @@ export function stripHandoff(ids: number[], title: string, series: number | null
 
 /** An edit job's payload: the photos, the version to open first, and the nested name ("Grecia/Atene/02"; an older
  *  agent ignores it). */
-export function editPayload(ids: number[], version?: number | null, title?: string | null): Record<string, unknown> {
+export function editPayload(ids: number[], version?: number | null, title?: string | null, place?: string | null): Record<string, unknown> {
   const p: Record<string, unknown> = { ids }
   if (version != null) p.version = version
-  if (title) {
-    p.title = title
-    // R21: where the photos were sent from, as a list of names (the app files them under it; an older server or app ignores it)
-    const place = title.split('/').map(x => x.trim()).filter(Boolean)
-    if (place.length) p.place = place
-  }
+  if (title) p.title = title
+  // R21: where the photos were sent from, as a list of names (the app files them under it; an older server or app ignores it).
+  // `place` (a nested name) wins over the title: a tag list has a title but no place (P9e)
+  const names = placeNames(place === undefined ? title : place)
+  if (names.length) p.place = names
   return p
+}
+
+/** R21: the names of a nested place ("Grecia/Atene/Bnw/02" -> [Grecia, Atene, Bnw, 02]); [] for none. */
+export function placeNames(nested: string | null | undefined): string[] {
+  return (nested || '').split('/').map(x => x.trim()).filter(Boolean)
 }
