@@ -89,10 +89,10 @@ jobs:
           done
       - name: The engine in the image (amd64)
         run: |
-          set -e
-          docker run --rm lpl:after-amd64 sh -c 'echo "{\"task\":\"info\"}" | /opt/dtb-engine/bin/dtb-worker --work /tmp/w | cut -c1-400'
+          set -eo pipefail
+          docker run --rm lpl:after-amd64 sh -c 'echo "{\"task\":\"info\"}" | /opt/dtb-engine/bin/dtb-worker --work /tmp/w' | cut -c1-400
           mkdir -p /tmp/photos/t /tmp/data
-          curl -fsSL -o /tmp/photos/t/mire1.cr2 https://raw.githubusercontent.com/darktable-org/darktable-tests/4404dec2013aeaae2148d1a84708997b360100ae/images/mire1.cr2 || true
+          curl -fsSL -o /tmp/photos/t/mire1.cr2 https://raw.githubusercontent.com/darktable-org/darktable-tests/4404dec2013aeaae2148d1a84708997b360100ae/images/mire1.cr2
           if [ -s /tmp/photos/t/mire1.cr2 ]; then
             docker run --rm -v /tmp/photos:/photos -v /tmp/data:/data -e LPL_NO_SCAN=1 lpl:after-amd64 python -c "
           import time
@@ -101,6 +101,8 @@ jobs:
           pid = db.conn().execute('SELECT id FROM photos').fetchone()[0]
           jid = nasworker.create_job('export', [pid], {'options': {'format': 'jpeg', 'size': 1920}})
           t = time.time(); job = nasworker.worker.take(); nasworker.worker.run(job)
-          print('NAS export job', nasworker.job_state(jid)['status'], round(time.time() - t, 1), 's', nasworker.job_state(jid)['results'])
+          st = nasworker.job_state(jid)
+          print('NAS export job', st['status'], round(time.time() - t, 1), 's', st['results'])
+          assert st['status'] == 'done' and st['done'] == 1, st
           "
           fi

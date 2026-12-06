@@ -20,9 +20,10 @@ RUN npm run build
 FROM --platform=$BUILDPLATFORM alpine:3.20 AS engine
 ARG TARGETARCH
 ARG ENGINE_REPO=nannolo45/darktable-android
-ARG ENGINE_TAG=
-ARG ENGINE_SHA256_AMD64=
-ARG ENGINE_SHA256_ARM64=
+# darktable-android PR #63, CI run 47686851411 (darktable 04477d32, ONNX Runtime 1.24.3)
+ARG ENGINE_TAG=engine-linux-04477d32-fc2b2cf8a17b
+ARG ENGINE_SHA256_AMD64=5aaeb45ba837dba8de4472f2ba77ed93f5221a5a6b44649176bf5bd63b53f6cb
+ARG ENGINE_SHA256_ARM64=37c8e13713cf0acf8c5db51f2042e0bbe4795139b9344bc160608acae4fe5b48
 RUN set -e; mkdir -p /opt/dtb-engine; \
     case "$TARGETARCH" in amd64) A=x86_64; S="$ENGINE_SHA256_AMD64" ;; arm64) A=aarch64; S="$ENGINE_SHA256_ARM64" ;; *) A=; S= ;; esac; \
     if [ -n "$ENGINE_TAG" ] && [ -n "$A" ] && [ -n "$S" ]; then \

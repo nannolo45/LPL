@@ -61,6 +61,9 @@ def test_nas_device_and_caps(nas):
     # the NAS is offered for previews beside the PCs
     st = client.get("/api/previews/stale").json()
     assert any(x["id"] == "nas" for x in st["agents"])
+    # a phone that announces caps learns that the server takes NAS jobs
+    hb = client.post("/api/agents/heartbeat", json={"id": "android-x", "name": "Phone", "os": "android", "state": {}, "caps": ["batch"]}).json()
+    assert "nas_jobs" in hb["server_caps"]
 
 
 def test_edit_jobs_never_go_to_the_nas(nas):

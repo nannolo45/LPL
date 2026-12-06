@@ -1170,7 +1170,7 @@ def heartbeat(request: Request, body: Dict[str, Any] = Body(...)):
             extra = {**extra, "stop_render": stop_render}
         if transfers.caps_of(c, aid):  # R18: what this server can do, for a device that announces caps (others: no new key)
             extra = {**extra, "server_caps": exports.SERVER_CAPS + shared.SERVER_CAPS + luts.SERVER_CAPS
-                                    + tokens.SERVER_CAPS + sendplace.SERVER_CAPS}
+                                    + tokens.SERVER_CAPS + sendplace.SERVER_CAPS + nasworker.SERVER_CAPS}
         c.commit()
     return {"jobs": out, "server_time": time.time(), **extra, **said}
 

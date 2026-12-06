@@ -34,6 +34,7 @@ from .config import config
 
 log = logging.getLogger("lpl.nas")
 
+SERVER_CAPS = ["nas_jobs"]  # heartbeat answer: this server has /api/nas/* (R22)
 NAS_ID = "nas"
 NAS_NAME = "NAS"
 NAS_OS = "nas"
