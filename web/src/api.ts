@@ -169,10 +169,12 @@ export interface WorkItem { id: number; version?: number; filename: string; stat
 /** A PC's render job as its agent reports it (agent/lpl_agent.py render_job): previews rendered with darktable-cli. */
 export interface RenderProgress {
   job: number; total: number; done: number; failed: number; current: string | null; started: number; ended: number | null; stopped: boolean
-  errors?: { photo: string; error: string }[]; download_s?: number; render_s?: number; upload_s?: number; bytes?: number; fetched?: number; rendered?: number; lacking?: number[]; lacking_modules?: string[]
+  errors?: { photo: string; error: string }[]; download_s?: number;
+  /** the NAS worker (nasworker.py): the job's kind, its phase in the photo in hand, the fraction of the whole job, the estimate */
+  kind?: string; phase?: string | null; fraction?: number; estimate_s?: number | null; render_s?: number; upload_s?: number; bytes?: number; fetched?: number; rendered?: number; lacking?: number[]; lacking_modules?: string[]
 }
 /** A render job as the bar at the top shows it (GET /api/previews/jobs). */
-export interface RenderJob { id: number; status: string; agent_id: string; agent_name: string; online: boolean; total: number; created: number; ended: number | null; progress: RenderProgress | null }
+export interface RenderJob { id: number; kind?: string; status: string; agent_id: string; agent_name: string; online: boolean; total: number; created: number; ended: number | null; progress: RenderProgress | null }
 /** What a render request covers: these photos, every out-of-date one, or a series / series folder / library folder. */
 export type RenderScope = { ids?: number[]; stale?: boolean; series?: number; series_folder?: number; folder?: string; all?: boolean }
 export interface Agent { id: string; name: string; os: string; last_seen: number; online: boolean; state: { working_set?: WorkItem[]; render?: RenderProgress | null; render_unavailable?: string; darktable_running?: boolean; bridge_alive?: boolean; bridge_status?: string; version?: string; message?: string; local_url?: string; local_error?: string }
@@ -222,7 +224,7 @@ export async function call<T>(method: string, url: string, body?: unknown): Prom
   if (r.status === 401) throw new AuthError('login required')
   if (!r.ok) {
     let msg = r.statusText
-    try { msg = (await r.json()).detail || msg } catch { /* ignore */ }
+    try { const j = await r.json(); msg = j.detail || j.message || msg } catch { /* ignore */ }  // message: the NAS's refusals (409)
     throw new Error(msg)
   }
   return r.json() as Promise<T>

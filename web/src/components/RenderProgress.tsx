@@ -11,6 +11,7 @@ import { bumpSeries } from '../seriesops'
 import { Bar } from './DevicesBits'
 import { pace } from '../renderpace'
 import { useBackLayer } from '../back'
+import { canRetry, nasApi, nasFraction, nasLine } from '../nas'
 
 type Toast = (m: string) => void
 const ASK = 'lpl-render-ask'
@@ -146,6 +147,8 @@ export function RenderProgress() {
         else if (j.status === 'taken' && !j.online) text = `${j.agent_name} is away (asleep or off): rendering paused${p ? ` at ${n} of ${p.total}` : ''}. It carries on when it is back, or Stop it.`
         else if (j.status === 'taken') text = p ? `Rendering previews with darktable on ${j.agent_name}: ${n} of ${p.total}${p.current ? ` · ${p.current}` : ''}${pace(p)}` : `${j.agent_name} is starting to render ${j.total} previews…`
         else text = `${j.status === 'stopped' ? 'Stopped' : 'Previews updated'} on ${j.agent_name}${p ? `: ${p.done} rendered${pace(p)}` : ''}`
+        const nas = nasLine(j)  // the NAS's own worker: its kinds, phase, time left (docs/nas-worker.md)
+        if (nas) text = nas
         return (
           <div key={j.id} className="col" style={{ gap: 4 }}>
             <div className="row renderline" style={{ gap: 10 }}>
@@ -155,7 +158,10 @@ export function RenderProgress() {
                   {failed} failed · why?
                 </button>
               )}
-              {j.status === 'taken' && p && <span className="renderbarbar"><Bar fraction={p.total ? n / p.total : 0} label={`Rendering previews on ${j.agent_name}`} still={!j.online} /></span>}
+              {j.status === 'taken' && p && <span className="renderbarbar"><Bar fraction={nas ? nasFraction(j) : p.total ? n / p.total : 0} label={nas || `Rendering previews on ${j.agent_name}`} still={!j.online} /></span>}
+              {canRetry(j) && (
+                <button className="btn tiny" onClick={() => act(nasApi.retry(j.id), 'Trying the rest again on the NAS.')}>Retry</button>
+              )}
               {active && j.status !== 'stopping' && (
                 <button className="btn tiny" onClick={() => act(api.previewsStop(j.id), j.online && j.status === 'taken' ? 'Stopping after the photos in hand…' : undefined)}>Stop</button>
               )}

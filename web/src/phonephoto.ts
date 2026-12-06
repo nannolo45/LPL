@@ -4,7 +4,7 @@
 // Pure parts are tested in tests/phonephoto.test.ts. Stored in this browser only, like the rest of the phone's UI:
 // localStorage "lpl.phone.editTarget" (the chosen device) and "lpl.phone.photoSections" (which sections are open).
 import type { Agent, Photo } from './api'
-import { agentLabel, isPhoneAgent } from './devices.ts'
+import { agentLabel, editTargets, isPhoneAgent } from './devices.ts'
 import { exifLine, fmtDay, leaf } from './fields.ts'
 
 /** A device "Edit in darktable" can open on: an LPL agent (a PC agent or the darktable phone app), by id. */
@@ -14,7 +14,8 @@ type A = Pick<Agent, 'id' | 'name' | 'os' | 'online'> & { last_seen?: number }
 /** The devices the picker lists: every agent LPL knows (connected now or in the past), by its name: the PC agents
  *  (online ones first), then the phones running the darktable app. No row of its own for "this phone": the phone's
  *  darktable app is one of the agents (docs/phone-fixes-1.md fix 1). */
-export function editChoices(agents: A[]): EditChoice[] {
+export function editChoices(all: A[]): EditChoice[] {
+  const agents = editTargets(all)
   const pcs = agents.filter(a => !isPhoneAgent(a)), phones = agents.filter(a => isPhoneAgent(a))
   const byOnline = (l: A[]) => [...l.filter(a => a.online), ...l.filter(a => !a.online)]
   return [...byOnline(pcs), ...byOnline(phones)].map(a => ({ key: a.id, label: agentLabel(a, agents), online: a.online, phone: isPhoneAgent(a) }))

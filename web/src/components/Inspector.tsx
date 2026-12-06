@@ -15,6 +15,7 @@ import { ExportsList } from './Exports'
 import { bumpVersions } from '../versions'
 import { useVersionsFor, VersionsStrip } from './Versions'
 import { updatePreviews } from './RenderProgress'
+import { processOnNas, NasMade } from './NasDialog'
 
 /** s.meta for one version of the photos (R17): sends `version`, and has the versions strip load again afterwards. */
 export function metaFor(meta: (b: Record<string, unknown>, ids?: number[]) => Promise<void>, version?: number) {
@@ -328,6 +329,7 @@ export function Inspector() {
             {one.title && <><span>Title</span><span>{one.title}</span></>}
           </div>
           {vv.list && <VersionsStrip p={one} list={vv.list} n={vv.n} />}
+          {!s.isLocal && <NasMade id={one.id} />}
           <ExportsList p={one} />
           <LastEdit p={one} />
           <WhereLine id={one.id} />
@@ -355,6 +357,10 @@ export function Inspector() {
               onClick={() => { const ids = photos.filter(p => p.edited).map(p => p.id); updatePreviews({ ids }, ids.length === 1 ? 'this photo' : `the ${ids.length} selected photos`, s.toast) }}>
               Update preview{photos.filter(p => p.edited).length > 1 ? 's' : ''} from the edit
             </button>
+          )}
+          {!s.isLocal && s.agents.some(a => a.id === 'nas' && a.online && (a.caps || []).length > 0) && (
+            <button className="btn" title="darktable's engine on the NAS: AI raw denoise (DNG), AI denoise and upscale (TIFF), exports"
+              onClick={() => processOnNas(photos.map(p => p.id))}>Process on NAS…</button>
           )}
           {s.isLocal && <button className="btn" onClick={() => { s.setSendIds(photos.map(p => p.id)); s.setView('send') }}>
             Send {photos.length > 1 ? `${photos.length} photos` : 'this photo'} to the NAS…

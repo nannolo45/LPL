@@ -33,6 +33,9 @@ export const isCopyFailed = (w: Pick<WorkItem, 'status' | 'error' | 'copy_failed
 
 /** The darktable phone app reports os "android"; it only gets jobs addressed to it. */
 export const isPhoneAgent = (a: Pick<Agent, 'os'>) => a.os === 'android'
+/** The NAS's own worker (docs/nas-worker.md): listed with the devices, never a place to edit in darktable. */
+export const isNasWorker = (a: Pick<Agent, 'os'>) => a.os === 'nas'
+export const editTargets = <A extends Pick<Agent, 'os'>>(agents: A[]): A[] => agents.filter(a => !isNasWorker(a))
 
 const userAgent = () => (typeof navigator === 'undefined' ? '' : navigator.userAgent)
 /** Chrome, Firefox and web views on Android (a web view's user agent has "Android" and "; wv"). */
@@ -55,7 +58,7 @@ export function agentLabel(a: Pick<Agent, 'id' | 'name' | 'os'>, all: Pick<Agent
  *  otherwise a PC agent (one that is online first), otherwise any device; among equals the one heard from last.
  *  (The list itself comes in a stable order by name, so recency is applied here.) */
 export function defaultAgent<A extends Pick<Agent, 'id' | 'os' | 'online'> & { last_seen?: number }>(agents: A[], last: string | null): A | null {
-  const recent = [...agents].sort((a, b) => (b.last_seen || 0) - (a.last_seen || 0))
+  const recent = [...editTargets(agents)].sort((a, b) => (b.last_seen || 0) - (a.last_seen || 0))
   return recent.find(a => a.id === last) || recent.find(a => !isPhoneAgent(a) && a.online) || recent.find(a => !isPhoneAgent(a)) || recent[0] || null
 }
 
@@ -76,7 +79,7 @@ export function devicePills(a: Pick<Agent, 'os' | 'online' | 'state'>, seen: str
 
 /** "Edit in darktable" asks which device when there is a choice, or when the only device is a phone
  *  (a phone is never chosen without asking). With one PC agent nothing is asked, as before. */
-export const needsDeviceChoice = (agents: Pick<Agent, 'os'>[]) => agents.length > 1 || (agents.length === 1 && isPhoneAgent(agents[0]))
+export const needsDeviceChoice = (all: Pick<Agent, 'os'>[]) => { const agents = editTargets(all); return agents.length > 1 || (agents.length === 1 && isPhoneAgent(agents[0])) }
 
 /** Where a photo is checked out: one line per device that has it in its working set, e.g. "on Phone: edited · not synced yet". */
 export function photoWhere(agents: Pick<Agent, 'id' | 'name' | 'os' | 'state'>[], id: number): string[] {

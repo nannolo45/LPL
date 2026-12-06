@@ -30,6 +30,7 @@ import { fmtCount, LayoutPage, makeDefault as makeLayoutDefault, PAGE_NAME } fro
 import { copyPhoneTab, setPhoneLayout, usePhoneLayout } from '../phonestate'
 import { NewSeriesSheet } from './NewSeries'
 import { RenderDialog, RenderProgress } from './RenderProgress'
+import { NasDialog } from './NasDialog'
 
 type Tab = 'lib' | 'folders' | 'series'  // (same as PhoneTab; the Devices page is not a tab: `devices` below)
 
@@ -236,6 +237,7 @@ export function MobileApp() {
     <div className="app">
       <RenderProgress />
       <RenderDialog />
+      <NasDialog />
       {header}
       {onLib && search && (
         <div className="msearch">
