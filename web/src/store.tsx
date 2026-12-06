@@ -195,7 +195,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setLoading(true)
     api.query(sort, filters, items.length, PAGE, seed).then(r => {
       if (id !== reqId.current) return
-      setItems(prev => [...prev, ...r.items.filter(p => !prev.some(q => q.id === p.id))])
+      setItems(prev => { const have = new Set(prev.map(p => p.id)); return [...prev, ...r.items.filter(p => !have.has(p.id))] })
       setTotal(r.total)
     }).finally(() => setLoading(false))
   }, [loading, items.length, total, sort, filters, seed])

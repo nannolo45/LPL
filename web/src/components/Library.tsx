@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Photo, thumbUrl } from '../api'
 import { libScroll, queryKey, useStore } from '../store'
 import { RetryImg } from './RetryImg'
@@ -68,6 +68,11 @@ export function ContextBar() {
   )
 }
 
+/** A photo's tile or row; in the desktop grid, when its part is not drawn (see Chunk), that part's placeholder. */
+function locate(root: ParentNode, id: number): HTMLElement | null {
+  return root.querySelector(`[data-pid="${id}"]`) || root.querySelector(`[data-has~="${id}"]`)
+}
+
 // after “Show in library”: scroll the photo into the middle of the view and make it blink once
 export function useReveal() {
   const s = useStore()
@@ -75,14 +80,17 @@ export function useReveal() {
     if (s.revealId == null) return
     const id = s.revealId
     const t = window.setTimeout(() => {
-      const el = document.querySelector(`[data-pid="${id}"]`) as HTMLElement | null
-      if (el) {
+      const flash = (el: HTMLElement) => { el.scrollIntoView({ block: 'center' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash') }
+      const el = locate(document, id)
+      if (el && el.dataset.pid) flash(el)
+      else if (el) {  // its part of the grid is not drawn: go there, it is drawn, then the photo itself
         el.scrollIntoView({ block: 'center' })
-        el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash')
+        t2 = window.setTimeout(() => { const e2 = locate(document, id); if (e2 && e2.dataset.pid) flash(e2) }, 200)
       }
       s.clearReveal()
     }, 60)
-    return () => window.clearTimeout(t)
+    let t2 = 0
+    return () => { window.clearTimeout(t); window.clearTimeout(t2) }
   }, [s.revealId, s.items])
 }
 
@@ -95,7 +103,7 @@ export const photoShown = (tab: string, id: number) => { shown = { tab, id } }
  *  the same photos resumes where it was; other photos (new filters, sort or folder) start at the top. Closing
  *  the large or full screen view brings the photo you ended on into view, if it isn't already.
  *  `kind` keeps the grid's, the list's and the phone grid's places apart. */
-export function useScrollResume(kind: string) {
+export function useScrollResume(kind: string, wait = false) {
   const s = useStore()
   const ref = useRef<HTMLDivElement>(null)
   const at = s.activeTab + ' ' + kind
@@ -104,14 +112,14 @@ export function useScrollResume(kind: string) {
   const ready = s.itemsKey === q  // the photos on the page are the ones asked for
   const placed = useRef('')       // the photos the position was last set for
   const bring = (id?: number) => {
-    const el = ref.current, t = el && id != null ? el.querySelector(`[data-pid="${id}"]`) : null
+    const el = ref.current, t = el && id != null ? locate(el, id) : null
     if (!el || !t) return
     const a = el.getBoundingClientRect(), b = t.getBoundingClientRect()
     if (b.top < a.top || b.bottom > a.bottom) t.scrollIntoView({ block: 'center' })
   }
   useLayoutEffect(() => {
     const el = ref.current
-    if (!el || !ready || placed.current === q) return
+    if (!el || wait || !ready || placed.current === q) return  // wait: the view cannot lay its photos out yet
     const k = libScroll.get(at)
     const back = !placed.current && k && k.q === q && k.lay === lay ? k : null  // just opened, on the photos it was left on
     if (back && s.items.length < Math.min(back.n, s.total)) return  // not loaded that far yet
@@ -119,7 +127,7 @@ export function useScrollResume(kind: string) {
     el.scrollTop = back ? back.top : 0
     if (!back) libScroll.set(at, { q, lay, top: 0, n: 0 })
     if (shown && shown.tab === s.activeTab) { bring(shown.id); shown = null }
-  }, [ready, q, s.items.length])
+  }, [ready, q, s.items.length, wait])
   const viewing = s.viewer != null || !!s.fullscreen
   const was = useRef(viewing)
   useEffect(() => { if (was.current && !viewing) bring(s.sel[0]); was.current = viewing }, [viewing])
@@ -129,35 +137,123 @@ export function useScrollResume(kind: string) {
   return { ref, onScroll }
 }
 
+/** What a tile or row does when clicked: the same two functions for as long as the view is open, so a photo that
+ *  did not change is not drawn again (see Tile). */
+interface Acts { select: (id: number, e: React.MouseEvent) => void; view: (id: number) => void }
+function useActs(): Acts {
+  const s = useStore()
+  const live = useRef(s); live.current = s
+  return useMemo(() => ({ select: (id, e) => live.current.clickSelect(id, e), view: id => live.current.setViewer(id) }), [])
+}
+
+/** One photo in the grid. Memoised: the library is drawn again on every click, every filter and every few seconds
+ *  (device status), and after scrolling far there are thousands of tiles; only the ones that changed are redone. */
+const Tile = memo(function Tile({ p, sel, caps, act }: { p: Photo; sel: boolean; caps: string; act: Acts }) {
+  return (
+    <div data-pid={p.id} className={'tile' + (sel ? ' sel' : '') + (p.rating < 0 ? ' rej' : '') + (p.hidden ? ' hid' : '')}>
+      <button className="img" onClick={e => act.select(p.id, e)} onDoubleClick={() => act.view(p.id)} aria-label={p.filename}>
+        <Thumb p={p} />
+        <span className="badges">{p.labels.map(l => <span key={l} style={{ background: LABELS[l].c }} />)}</span>
+        {p.rating > 0 && <span className="stars">{stars(p.rating)}</span>}
+        {!!p.edited && <span className="dt">dt</span>}
+        <VersionBadge p={p} />
+      </button>
+      <span className="name ellipsis">{p.filename}</span>
+      <span className="cap ellipsis">{(caps ? caps.split(',') : []).map(f => captionValue(p, f)).filter(Boolean).join(' · ')}</span>
+    </div>
+  )
+})
+
+/** One photo in the list, memoised like Tile. */
+const Row = memo(function Row({ p, sel, act }: { p: Photo; sel: boolean; act: Acts }) {
+  return (
+    <tr data-pid={p.id} className={sel ? 'sel' : ''} onClick={e => act.select(p.id, e)} onDoubleClick={() => act.view(p.id)} style={{ cursor: 'pointer', opacity: p.rating < 0 || p.hidden ? .5 : 1 }}>
+      <td><Thumb p={p} /></td>
+      <td>{p.filename}</td>
+      <td>{p.taken ? p.taken.replace('T', ' ').slice(0, 16) : ''}</td>
+      <td title={p.folder}>{p.folder}</td>
+      <td>{p.camera}</td>
+      <td title={p.lens || ''}>{p.lens}</td>
+      <td>{captionValue(p, 'focal')}</td>
+      <td>{captionValue(p, 'aperture')}</td>
+      <td>{captionValue(p, 'exposure')}</td>
+      <td>{p.iso || ''}</td>
+      <td style={{ color: '#f3e3b0' }}>{stars(p.rating)}</td>
+      <td>{p.labels.map(l => <span key={l} style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 5, background: LABELS[l].c, marginRight: 3 }} />)}</td>
+      <td title={p.tags.join(', ')}>{p.tags.map(leaf).join(', ')}</td>
+      <td>{p.edited ? '●' : ''}</td>
+    </tr>
+  )
+})
+
+/** Shows a part of the grid only while it is near what you see. One IntersectionObserver for the whole grid. */
+class Watcher {
+  private io: IntersectionObserver | null = null
+  private cbs = new Map<Element, (near: boolean) => void>()
+  constructor(private root: () => Element | null) {}
+  watch(el: Element, cb: (near: boolean) => void) {
+    if (!this.io) this.io = new IntersectionObserver(es => { for (const e of es) this.cbs.get(e.target)?.(e.isIntersecting) }, { root: this.root(), rootMargin: '1400px 0px' })
+    this.cbs.set(el, cb); this.io.observe(el)
+    return () => { this.cbs.delete(el); this.io?.unobserve(el) }
+  }
+}
+
+/** A few rows of the grid. After scrolling far the library holds thousands of photos, and with all of them on the
+ *  page every filter, click and status update took seconds. Away from the view, a part is only its height: one
+ *  empty box per row, as tall as a tile (styles.css, .ghost), so the page keeps its length and scroll position. */
+const Chunk = memo(function Chunk({ items, from, n, cols, selKey, caps, act, watcher, first }: {
+  items: Photo[]; from: number; n: number; cols: number; selKey: string; caps: string; act: Acts; watcher: Watcher; first: boolean
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [near, setNear] = useState(first)
+  useEffect(() => watcher.watch(ref.current!, setNear), [watcher])
+  const part = items.slice(from, from + n)
+  if (!near) return <div ref={ref} className="grid win" data-has={part.map(p => p.id).join(' ')}>{Array.from({ length: Math.ceil(part.length / cols) }, (_, i) => <i key={i} className="ghost" />)}</div>
+  const sel = new Set(selKey ? selKey.split(',').map(Number) : [])
+  return <div ref={ref} className="grid win">{part.map(p => <Tile key={p.id} p={p} sel={sel.has(p.id)} caps={caps} act={act} />)}</div>
+})
+
+const GAP = 12, ROWS = 6  // the grid's gap (styles.css) and the rows in one part
+
 export function GridView() {
   const s = useStore()
   useReveal()
-  const resume = useScrollResume('grid')
+  const [width, setWidth] = useState(0)  // of the room for tiles; 0 until measured
+  const resume = useScrollResume('grid', !width)
+  useLayoutEffect(() => {
+    const el = resume.ref.current
+    if (!el) return
+    const measure = () => setWidth(Math.max(1, el.clientWidth - 36))  // .scroll's padding, left and right
+    measure()
+    const ro = new ResizeObserver(measure); ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const cols = Math.max(1, Math.floor((width + GAP) / (s.thumb + GAP)))
   const { groups, canGroup } = useGroups(s.items)
-  const capFields = (canGroup ? s.sort.slice(1, 3) : s.sort.slice(0, 2)).map(l => l.f)
+  const caps = (canGroup ? s.sort.slice(1, 3) : s.sort.slice(0, 2)).map(l => l.f).join()
   const selSet = new Set(s.sel)
+  const act = useActs()
+  const watcher = useMemo(() => new Watcher(() => resume.ref.current), [])
+  const per = cols * ROWS
+  let seen = 0
   return (
-    <div className="scroll" {...resume} style={{ ['--thumb' as any]: s.thumb + 'px' }}>
-      {groups.map((g, gi) => (
-        <div className="group" key={gi + g.label}>
-          {canGroup && <div className="group-h"><span className="display">{g.label}</span><span className="small muted">{g.items.length}{g.items.length === 1 ? ' photo' : ' photos'}</span></div>}
-          <div className="grid">
-            {g.items.map(p => (
-              <div key={p.id} data-pid={p.id} className={'tile' + (selSet.has(p.id) ? ' sel' : '') + (p.rating < 0 ? ' rej' : '') + (p.hidden ? ' hid' : '')}>
-                <button className="img" onClick={e => s.clickSelect(p.id, e)} onDoubleClick={() => s.setViewer(p.id)} aria-label={p.filename}>
-                  <Thumb p={p} />
-                  <span className="badges">{p.labels.map(l => <span key={l} style={{ background: LABELS[l].c }} />)}</span>
-                  {p.rating > 0 && <span className="stars">{stars(p.rating)}</span>}
-                  {!!p.edited && <span className="dt">dt</span>}
-                  <VersionBadge p={p} />
-                </button>
-                <span className="name ellipsis">{p.filename}</span>
-                <span className="cap ellipsis">{capFields.map(f => captionValue(p, f)).filter(Boolean).join(' · ')}</span>
-              </div>
-            ))}
+    <div className="scroll" {...resume} style={{ ['--thumb' as any]: s.thumb + 'px', ['--cols' as any]: cols }}>
+      {width > 0 && groups.map((g, gi) => {
+        const parts: JSX.Element[] = []
+        for (let from = 0; from < g.items.length; from += per) {
+          const n = Math.min(per, g.items.length - from)
+          let selKey = ''
+          if (selSet.size) for (let i = from; i < from + n; i++) if (selSet.has(g.items[i].id)) selKey += (selKey ? ',' : '') + g.items[i].id
+          parts.push(<Chunk key={from + '/' + cols} items={g.items} from={from} n={n} cols={cols} selKey={selKey} caps={caps} act={act} watcher={watcher} first={seen < 150} />)
+          seen += n
+        }
+        return (
+          <div className="group" key={gi + g.label}>
+            {canGroup && <div className="group-h"><span className="display">{g.label}</span><span className="small muted">{g.items.length}{g.items.length === 1 ? ' photo' : ' photos'}</span></div>}
+            {parts}
           </div>
-        </div>
-      ))}
+        )
+      })}
       {!s.loading && s.items.length === 0 && <div className="muted" style={{ padding: 40, textAlign: 'center' }}>No photos match these filters.</div>}
       <Sentinel />
       {s.loading && <div className="muted small" style={{ padding: 16, textAlign: 'center' }}>loading…</div>}
@@ -173,6 +269,7 @@ export function ListView() {
   const resume = useScrollResume('list')
   const { groups, canGroup } = useGroups(s.items)
   const selSet = new Set(s.sel)
+  const act = useActs()
   const sortBy = (f: string) => {
     const cur = s.sort
     if (cur[0]?.f === f) s.setSort([{ f, d: cur[0].d === 'asc' ? 'desc' : 'asc' }, ...cur.slice(1)])
@@ -200,24 +297,7 @@ export function ListView() {
           <tbody>
             {groups.map((g, gi) => [
               canGroup ? <tr className="gh" key={'g' + gi}><td colSpan={COLS.length + 1}>{g.label} <span className="muted">· {g.items.length}</span></td></tr> : null,
-              ...g.items.map(p => (
-                <tr key={p.id} data-pid={p.id} className={selSet.has(p.id) ? 'sel' : ''} onClick={e => s.clickSelect(p.id, e)} onDoubleClick={() => s.setViewer(p.id)} style={{ cursor: 'pointer', opacity: p.rating < 0 || p.hidden ? .5 : 1 }}>
-                  <td><Thumb p={p} /></td>
-                  <td>{p.filename}</td>
-                  <td>{p.taken ? p.taken.replace('T', ' ').slice(0, 16) : ''}</td>
-                  <td title={p.folder}>{p.folder}</td>
-                  <td>{p.camera}</td>
-                  <td title={p.lens || ''}>{p.lens}</td>
-                  <td>{captionValue(p, 'focal')}</td>
-                  <td>{captionValue(p, 'aperture')}</td>
-                  <td>{captionValue(p, 'exposure')}</td>
-                  <td>{p.iso || ''}</td>
-                  <td style={{ color: '#f3e3b0' }}>{stars(p.rating)}</td>
-                  <td>{p.labels.map(l => <span key={l} style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 5, background: LABELS[l].c, marginRight: 3 }} />)}</td>
-                  <td title={p.tags.join(', ')}>{p.tags.map(leaf).join(', ')}</td>
-                  <td>{p.edited ? '●' : ''}</td>
-                </tr>
-              )),
+              ...g.items.map(p => <Row key={p.id} p={p} sel={selSet.has(p.id)} act={act} />),
             ])}
           </tbody>
         </table>
