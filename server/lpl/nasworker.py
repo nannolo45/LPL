@@ -255,9 +255,34 @@ def rates() -> Dict[str, float]:
     return r
 
 
+_raw_mp: Dict[str, float] = {}
+
+
+def _sensor_mp(row) -> Optional[float]:
+    """A RAW's size as darktable processes it (rawpy reads it without decoding). The library's width and height of a
+    RAW can be those of its embedded preview (CI: mire1.cr2 listed as about 2.5 MP, 10.3 MP in darktable), which made
+    a denoise estimate 3x short."""
+    from .config import RAW_EXTS
+    if (row["ext"] or "").lower() not in RAW_EXTS:
+        return None
+    if row["relpath"] in _raw_mp:
+        return _raw_mp[row["relpath"]]
+    mp = None
+    try:
+        import rawpy
+        from . import scanner
+        with rawpy.imread(str(scanner.abs_of(row["relpath"]))) as r:
+            mp = r.sizes.width * r.sizes.height / 1e6 or None
+    except Exception:  # noqa: BLE001 - no rawpy on this platform, a file rawpy cannot read: the library's size
+        mp = None
+    _raw_mp[row["relpath"]] = mp
+    return mp
+
+
 def _mp(row, kind: str, options: Dict[str, Any]) -> float:
     w, h = (row["width"] or 0), (row["height"] or 0)
     mp = (w * h) / 1e6 if w and h else 24.0  # unknown size: a common sensor
+    mp = _sensor_mp(row) or mp
     if kind == "render":
         mp = min(mp, (RENDER_SIZE * RENDER_SIZE * 0.67) / 1e6)
     return mp
