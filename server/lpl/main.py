@@ -56,6 +56,8 @@ def create_app():
         scanner.start_background()
         from . import autotag
         autotag.start_background()
+        from . import nasworker  # the NAS as a worker (docs/nas-worker.md)
+        nasworker.start_background()
     if config.multi_root:  # darktable on this PC edits the photos in place
         from . import localedit
         localedit.start_background()

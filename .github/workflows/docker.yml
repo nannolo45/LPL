@@ -4,7 +4,7 @@ name: Docker image (NAS server)
 # GitHub Container Registry: ghcr.io/nannolo45/lpl
 on:
   push:
-    branches: [main]
+    branches: [main, nas-worker]
     tags: ["v*"]
     paths-ignore: ["agent/**", "**.md"]
   workflow_dispatch:
@@ -14,6 +14,20 @@ permissions:
   packages: write
 
 jobs:
+  # server tests (pytest, with the fake engine for the NAS worker) and web tests, before any image
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r server/requirements-dev.txt && cd server && python -m pytest -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cd web && npm install --no-audit --no-fund && npm test && npm run build
+
   build:
     runs-on: ubuntu-latest
     steps:
@@ -23,6 +37,7 @@ jobs:
       - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -41,7 +56,8 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: true
+          # branches other than main build both platforms without publishing (brief nas-worker: the image is checked)
+          push: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           # the build shows which commit it is (Settings, the phone's ⋮ menu)
@@ -50,3 +66,41 @@ jobs:
             BUILD_DATE=${{ github.event.head_commit.timestamp || github.event.repository.updated_at }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # The image's size per platform, before (main) and after (this commit), and the NAS worker's engine inside it:
+  # dtb-worker answers in the amd64 image, and a 1920 px export of a test raw through the server's NAS worker.
+  size:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build both platforms, before and after
+        run: |
+          set -e
+          git worktree add /tmp/before origin/main
+          for p in amd64 arm64; do
+            docker buildx build --platform linux/$p --load -t lpl:after-$p . > /tmp/after-$p.log 2>&1 || { tail -30 /tmp/after-$p.log; exit 1; }
+            docker buildx build --platform linux/$p --load -t lpl:before-$p /tmp/before > /tmp/before-$p.log 2>&1 || { tail -30 /tmp/before-$p.log; exit 1; }
+            echo "$p before $(docker image inspect -f '{{.Size}}' lpl:before-$p) after $(docker image inspect -f '{{.Size}}' lpl:after-$p) bytes" | tee -a /tmp/sizes.txt
+            docker run --rm --platform linux/$p lpl:after-$p sh -c 'du -sb /opt/dtb-engine; cat /opt/dtb-engine/VERSION.json 2>/dev/null || echo no engine' | tee -a /tmp/sizes.txt
+          done
+      - name: The engine in the image (amd64)
+        run: |
+          set -e
+          docker run --rm lpl:after-amd64 sh -c 'echo "{\"task\":\"info\"}" | /opt/dtb-engine/bin/dtb-worker --work /tmp/w | cut -c1-400'
+          mkdir -p /tmp/photos/t /tmp/data
+          curl -fsSL -o /tmp/photos/t/mire1.cr2 https://raw.githubusercontent.com/darktable-org/darktable-tests/4404dec2013aeaae2148d1a84708997b360100ae/images/mire1.cr2 || true
+          if [ -s /tmp/photos/t/mire1.cr2 ]; then
+            docker run --rm -v /tmp/photos:/photos -v /tmp/data:/data -e LPL_NO_SCAN=1 lpl:after-amd64 python -c "
+          import time
+          from lpl import main, scanner, nasworker, db
+          main.create_app(); scanner.scan()
+          pid = db.conn().execute('SELECT id FROM photos').fetchone()[0]
+          jid = nasworker.create_job('export', [pid], {'options': {'format': 'jpeg', 'size': 1920}})
+          t = time.time(); job = nasworker.worker.take(); nasworker.worker.run(job)
+          print('NAS export job', nasworker.job_state(jid)['status'], round(time.time() - t, 1), 's', nasworker.job_state(jid)['results'])
+          "
+          fi

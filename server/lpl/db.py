@@ -285,6 +285,8 @@ def migrate(c: sqlite3.Connection) -> None:
     exports.migrate(c)
     from . import tokens  # per-device tokens (R7)
     tokens.migrate(c)
+    from . import nasworker  # the NAS as a worker: job results, results made from a photo
+    nasworker.migrate(c)
     c.commit()
 
 

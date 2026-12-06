@@ -14,12 +14,29 @@ ARG BUILD_DATE=
 ENV GIT_SHA=$GIT_SHA BUILD_DATE=$BUILD_DATE
 RUN npm run build
 
+# darktable's engine for the NAS worker (docs/nas-worker.md): the relocatable Linux engine of darktable-android
+# (release files engine-linux-<arch>.tar.gz, built by its workflow p10f-linux-engine), checked by SHA-256. A platform
+# without a pinned file gets no engine: the NAS worker is then simply off there.
+FROM --platform=$BUILDPLATFORM alpine:3.20 AS engine
+ARG TARGETARCH
+ARG ENGINE_REPO=nannolo45/darktable-android
+ARG ENGINE_TAG=
+ARG ENGINE_SHA256_AMD64=
+ARG ENGINE_SHA256_ARM64=
+RUN set -e; mkdir -p /opt/dtb-engine; \
+    case "$TARGETARCH" in amd64) A=x86_64; S="$ENGINE_SHA256_AMD64" ;; arm64) A=aarch64; S="$ENGINE_SHA256_ARM64" ;; *) A=; S= ;; esac; \
+    if [ -n "$ENGINE_TAG" ] && [ -n "$A" ] && [ -n "$S" ]; then \
+      wget -q -O /tmp/e.tgz "https://github.com/$ENGINE_REPO/releases/download/$ENGINE_TAG/engine-linux-$A.tar.gz"; \
+      echo "$S  /tmp/e.tgz" | sha256sum -c -; \
+      tar -xzf /tmp/e.tgz -C /tmp; cp -a /tmp/engine-linux-$A/. /opt/dtb-engine/; rm -rf /tmp/e.tgz /tmp/engine-linux-$A; \
+    else echo "no darktable engine for $TARGETARCH: the NAS worker is off in this image"; fi
+
 FROM python:3.12-slim
 ARG GIT_SHA=dev
 ARG BUILD_DATE=
 ENV LPL_GIT_SHA=$GIT_SHA LPL_BUILD_DATE=$BUILD_DATE
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
-    PHOTO_ROOT=/photos DATA_DIR=/data WEB_DIR=/app/web_dist PORT=8080
+    PHOTO_ROOT=/photos DATA_DIR=/data WEB_DIR=/app/web_dist PORT=8080 LPL_ENGINE_DIR=/opt/dtb-engine
 # tzdata: the time zones, so TZ in docker-compose.yml works (slim images may come without them)
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libimage-exiftool-perl tini tzdata \
@@ -36,6 +53,7 @@ COPY server/lpl ./lpl
 # environment (LPL_GIT_SHA from the first build), so the server reads this file first
 RUN printf '{"sha": "%s", "date": "%s"}\n' "$GIT_SHA" "$BUILD_DATE" > /app/VERSION.json
 COPY --from=web /web/dist ./web_dist
+COPY --from=engine /opt/dtb-engine /opt/dtb-engine
 VOLUME ["/data"]
 EXPOSE 8080
 HEALTHCHECK --interval=60s --timeout=5s CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/api/auth')" || exit 1

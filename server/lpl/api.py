@@ -239,13 +239,16 @@ def photo_detail(pid: int):
     d["last_edit"] = edits.last(pid)
     d["autotag"] = autotag.photo_info(pid)
     d["version_list"] = versions.list_versions(pid)
+    d["derived"] = nasworker.derived_of(pid)    # files the NAS made from it (AI denoise, upscale), photos of their own
+    d["derived_from"] = nasworker.source_of(pid)
     return d
 
 
 @app.get("/api/photos/{pid}/versions")
 def photo_versions(pid: int):
     photo_row(pid)
-    return {"id": pid, "versions": versions.list_versions(pid), "cover": versions.cover_of(pid), "next": versions.next_n(pid)}
+    return {"id": pid, "versions": versions.list_versions(pid), "cover": versions.cover_of(pid), "next": versions.next_n(pid),
+            "derived": nasworker.derived_of(pid), "derived_from": nasworker.source_of(pid)}
 
 
 def _version_arg(version: Optional[int], allow_none: bool = False) -> int:
@@ -1046,6 +1049,8 @@ app.include_router(luts.router)
 app.include_router(tokens.router)  # per-device tokens (R7)
 from . import hosting  # noqa: E402  a PC hosting its own folders for its other devices (docs/host-from-pc.md)
 app.include_router(hosting.router)
+from . import nasworker  # noqa: E402  the NAS as a worker: darktable's engine in the container (docs/nas-worker.md)
+app.include_router(nasworker.router)
 
 
 def list_agents() -> List[dict]:
@@ -1189,7 +1194,8 @@ def job_create(body: Dict[str, Any] = Body(...)):
             del body["payload"]["place"]
     agent_id = body.get("agent_id")
     if not agent_id:
-        online = [a for a in list_agents() if a["online"] and a["os"] != "android"]  # never pick a phone by itself
+        # never pick a phone by itself, nor the NAS's own worker (it takes only render and processing jobs)
+        online = [a for a in list_agents() if a["online"] and a["os"] not in ("android", "nas")]
         agent_id = online[0]["id"] if len(online) == 1 else None
     if config.host and agent_id and agent_id == config.host_agent and kind != "render":
         return {"id": 0, "agent_id": agent_id, "message": hosting.in_place(kind, body.get("payload") or {})}
@@ -1313,7 +1319,7 @@ def previews_render_stop(jid: int):
     with db.write_lock:
         c = db.conn()
         j = c.execute("SELECT status, kind, agent_id FROM jobs WHERE id=?", (jid,)).fetchone()
-        if not j or j["kind"] != "render":
+        if not j or j["kind"] not in BAR_KINDS:
             raise HTTPException(404, "no such render job")
         online = any(a["id"] == j["agent_id"] and a["online"] for a in list_agents())
         if j["status"] == "queued" or (j["status"] in ("taken", "stopping") and not online):
@@ -1330,7 +1336,7 @@ def previews_render_clear(jid: int):
     with db.write_lock:
         c = db.conn()
         j = c.execute("SELECT status, kind FROM jobs WHERE id=?", (jid,)).fetchone()
-        if not j or j["kind"] != "render":
+        if not j or j["kind"] not in BAR_KINDS:
             raise HTTPException(404, "no such render job")
     if j["status"] in ("queued", "taken", "stopping"):
         previews_render_stop(jid)
@@ -1341,6 +1347,8 @@ def previews_render_clear(jid: int):
 
 
 RENDER_SHOW_ENDED = 60  # seconds an ended render job stays on the bar
+# the bar shows the PCs' render jobs and the NAS worker's jobs (render, AI, export, its benchmark: nasworker.py)
+BAR_KINDS = ("render", "rawdenoise", "denoise", "upscale", "export", "bench")
 
 
 @app.get("/api/previews/jobs")
@@ -1350,8 +1358,9 @@ def previews_jobs():
     c = db.conn()
     agents = {a["id"]: a for a in list_agents()}
     out = []
-    for j in c.execute("SELECT * FROM jobs WHERE kind='render' AND COALESCE(hidden,0)=0 AND (status IN "
-                       "('queued','taken','stopping') OR ended>?) ORDER BY id", (time.time() - RENDER_SHOW_ENDED,)):
+    for j in c.execute("SELECT * FROM jobs WHERE kind IN (%s) AND COALESCE(hidden,0)=0 AND (status IN "
+                       "('queued','taken','stopping') OR ended>?) ORDER BY id" % ",".join("?" * len(BAR_KINDS)),
+                       BAR_KINDS + (time.time() - RENDER_SHOW_ENDED,)):
         a = agents.get(j["agent_id"]) or {}
         r = (a.get("state") or {}).get("render")
         prog = r if isinstance(r, dict) and r.get("job") == j["id"] else None
@@ -1359,9 +1368,9 @@ def previews_jobs():
             total = len(json.loads(j["payload"] or "{}").get("ids") or [])
         except ValueError:
             total = 0
-        out.append({"id": j["id"], "status": j["status"], "agent_id": j["agent_id"], "agent_name": a.get("name") or j["agent_id"],
-                    "online": bool(a.get("online")), "total": total, "created": j["created"], "ended": j["ended"],
-                    "progress": prog})
+        out.append({"id": j["id"], "kind": j["kind"], "status": j["status"], "agent_id": j["agent_id"],
+                    "agent_name": a.get("name") or j["agent_id"], "online": bool(a.get("online")), "total": total,
+                    "created": j["created"], "ended": j["ended"], "progress": prog})
     return {"jobs": out}
 
 
@@ -1602,11 +1611,18 @@ async def put_preview(pid: int, request: Request, version: Optional[int] = None,
     version; LPL keeps one per version and shows the cover's on the tile. A JPEG's own EXIF orientation tag is applied
     (darktable's exports carry 1: already turned). oriented=0: the uploader says its render did NOT apply the camera's
     orientation, so LPL turns it by the photo's orientation; absent or 1: stored as it comes (docs/phone-fixes-1.md)."""
+    n = _version_arg(version)
+    photo_row(pid)
+    data = await request.body()
+    store_preview(pid, data, n, oriented)
+    return {"ok": True}
+
+
+def store_preview(pid: int, data: bytes, n: int = 0, oriented: Optional[int] = None) -> None:
+    """A rendered JPEG of version n becomes the photo's preview (put_preview; the NAS worker's render jobs)."""
     import io
     from PIL import Image
-    n = _version_arg(version)
     r = photo_row(pid)
-    data = await request.body()
     try:
         img = Image.open(io.BytesIO(data))
         img.load()
@@ -1629,7 +1645,6 @@ async def put_preview(pid: int, request: Request, version: Optional[int] = None,
         c.commit()
     if n == cover:
         autotag.mark([pid])
-    return {"ok": True}
 
 
 # ---------------------------------------------------------------- exports (R18, docs/exports-r18.md)

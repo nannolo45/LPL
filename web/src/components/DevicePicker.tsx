@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useState } from 'react'
 import { useStore } from '../store'
-import { agentLabel, defaultAgent, isPhoneAgent } from '../devices'
+import { agentLabel, defaultAgent, editTargets, isPhoneAgent } from '../devices'
 import { useBackLayer } from '../back'
 
 /** "Edit in darktable" when there is more than one device: pick where the photos open. Remembers the last
@@ -23,7 +23,7 @@ export function DevicePicker() {
         onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); s.closeDevicePick() } }}>
         <b style={{ fontSize: 15 }}>Edit {ids.length > 1 ? `${ids.length} photos` : 'in darktable'} on which device?</b>
         <div className="col" style={{ gap: 6 }}>
-          {s.agents.map(a => (
+          {editTargets(s.agents).map(a => (
             <label key={a.id} className="row" style={{ gap: 8, cursor: 'pointer' }}>
               <input type="radio" name="device" checked={pick === a.id} onChange={() => setPick(a.id)} />
               <span className="grow">{agentLabel(a, s.agents)}</span>

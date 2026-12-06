@@ -19,6 +19,7 @@ import { DevicePicker } from './components/DevicePicker'
 import { DevicesIndicator, openDevices } from './components/DevicesIndicator'
 import { FindBox } from './components/FindBox'
 import { RenderDialog, RenderProgress } from './components/RenderProgress'
+import { NasDialog } from './components/NasDialog'
 
 function TopBar() {
   const s = useStore()
@@ -126,6 +127,7 @@ function Desktop() {
       <TopBar />
       <RenderProgress />
       <RenderDialog />
+      <NasDialog />
       <div className="main" key={s.activeTab}>
         {libView && <LeftPanel />}
         {s.view === 'board' ? <SeriesView /> : (
