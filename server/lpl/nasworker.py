@@ -252,7 +252,34 @@ def rates() -> Dict[str, float]:
     b = bench()
     if b:
         r.update({k: v for k, v in (b.get("s_per_mp") or {}).items() if isinstance(v, (int, float)) and v > 0})
+    r.update(learned())
     return r
+
+
+def learned() -> Dict[str, float]:
+    """Seconds per megapixel of the AI tasks as the NAS's real jobs took them (whole photos). They win over the
+    benchmark, whose 1 MP raw denoise crop pays a fixed cost (CI: 2.3 s/MP in the benchmark, 0.9 s/MP on a whole
+    10 MP sensor)."""
+    try:
+        d = json.loads(db.get_setting("nas_learned") or "{}")
+    except ValueError:
+        d = {}
+    return {k: v for k, v in d.items() if k in AI_KINDS and isinstance(v, (int, float)) and v > 0}
+
+
+def learn(kind: str, result: Dict[str, Any]) -> None:
+    """A finished AI photo: its model time per input megapixel, averaged with what was learned before."""
+    try:
+        mp = float(result.get("input_mpix") or 0)
+        secs = float(result.get("total_ms") or result.get("run_ms") or 0) / 1000.0
+    except (TypeError, ValueError):
+        return
+    if kind not in AI_KINDS or mp < 1.0 or secs <= 0:
+        return  # small pictures cost whole tiles: they say little per megapixel
+    d = learned()
+    v = secs / mp
+    d[kind] = round(v if kind not in d else 0.7 * d[kind] + 0.3 * v, 4)
+    db.set_setting("nas_learned", json.dumps(d))
 
 
 _raw_mp: Dict[str, float] = {}
@@ -794,6 +821,7 @@ class Worker:
                 db.conn().commit()
             self._result(jid, pid, prog, True, out_path=str(out), export_id=cur.lastrowid, seconds=e.get("seconds"))
             return
+        learn(kind, e.get("result") or {})
         # a result next to the source: indexed now, recorded as made from it
         ids = scanner.index_paths([out])
         new_id = ids.get(scanner.rel_of(out))

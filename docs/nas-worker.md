@@ -89,26 +89,28 @@ engine). **Not NAS numbers**: the NAS measures itself with "Measure the NAS".
 | amd64 | 104 150 746 B | 199 380 439 B (+95.2 MB) | 238.6 MB unpacked (tarball 92.9 MB) |
 | arm64 | 102 838 530 B | 178 155 242 B (+75.3 MB) | 199.9 MB unpacked (tarball 72.5 MB) |
 
-**The NAS worker with the real engine inside the amd64 image** (`server/tests/ci/nas_smoke.py`, run 47689315549;
-test raw `mire1.cr2`, 10.3 MP, Canon; 3 of 4 cores used, the default):
+**The NAS worker with the real engine inside the amd64 image** (`server/tests/ci/nas_smoke.py`; test raw `mire1.cr2`,
+10.3 MP, Canon; 3 of 4 cores used, the default). Two runs: 47689315549 (before the estimate fixes) and 47691053924:
 
-| step | took | LPL's estimate before |
+| step | took (run 1 / run 2) | LPL's estimate before (run 1 / run 2) |
 |---|---|---|
 | download + install the 3 models through LPL (SHA-256 checked) | 7.5 s (180.6 MB installed) | |
-| benchmark ("Measure the NAS") | 126 s | |
-| export, JPEG 1920 px | 1.9 s | 2 s |
-| preview (render job) | 1.4 s | 1 s |
-| AI raw denoise -> `mire1_raw-denoise.dng` (21.3 MB, indexed as a new photo) | 8.6 s | 8 s |
-| AI denoise full size -> `mire1_denoise.tif` (46.2 MB) | 101 s | 30 s (wrong: see below) |
+| benchmark ("Measure the NAS") | 126 s / 153 s | |
+| export, JPEG 1920 px | 1.9 s / 2.4 s | 2 s / 3 s |
+| preview (render job) | 1.4 s / 1.7 s | 1 s / 1 s |
+| AI raw denoise -> `mire1_raw-denoise.dng` (21.3 MB, indexed as a new photo) | 8.6 s / 10.0 s | 8 s / 26 s |
+| AI denoise full size -> `mire1_denoise.tif` (46.2 MB, a new photo) | 101 s / 121 s | 30 s / 133 s |
 
-Benchmark result: denoise 10.7 s per MP (peak 1.95 GB), upscale 366 s per input MP (peak 1.80 GB; one tile of a
-512 px picture, so it is the honest cost), raw denoise 1.9 s per sensor MP on a 1 MP crop (peak 0.57 GB; a whole
-Bayer sensor runs at about 0.9 s per MP: 8.6 s for 10.3 MP), export 0.14 s per MP. For comparison the owner's phone
-(CPU): denoise 24 s/MP, upscale 414 s/MP, raw denoise 0.9 s/MP.
+Benchmark (run 2): denoise 12.8 s per MP (peak 1.95 GB), upscale 445 s per input MP (peak 1.80 GB), raw denoise
+2.3 s per MP on a 1 MP crop (peak 0.57 GB), export 0.16 s per MP. The owner's phone (CPU), for comparison: denoise
+24 s/MP, upscale 414 s/MP, raw denoise 0.9 s/MP.
 
-The denoise estimate was 3x short: the library lists this RAW at the size of its embedded preview (about 2.5 MP).
-Fixed after that run: for RAW files the estimate reads the sensor size with rawpy (`_sensor_mp`); the check of the
-fix is in the run after this commit (see the pull request).
+Estimates, what went wrong and what changed: run 1's denoise estimate was 3x short because the library lists this RAW
+at its embedded preview's size (about 2.5 MP); since then the estimate reads a RAW's sensor size with rawpy (run 2:
+133 s estimated, 121 s taken). The raw denoise estimate of run 2 is 2.6x long: the benchmark's 1 MP crop pays a fixed
+cost (2.3 s/MP; a whole 10 MP sensor runs at 0.9-1.0 s/MP). Since then every finished AI photo of at least 1 MP
+updates that task's rate (`learn`, averaged), and learned rates win over the benchmark; the first raw denoise job on
+a NAS is still estimated from the benchmark. Not yet re-run in CI.
 
 **Engine** (darktable-android PR #63, run 47689312484): C65 passes on all three test raws on amd64 and arm64: the
 export identical to darktable-cli (max difference 0); raw denoise Bayer 0.9 s/MP, X-Trans (demosaic included) 3.3 s/MP;

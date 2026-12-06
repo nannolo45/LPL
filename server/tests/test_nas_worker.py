@@ -402,3 +402,16 @@ def test_model_download_checks_sha256(nas, tmp_path, monkeypatch):
     finally:
         srv.shutdown()
         client.put("/api/nas/settings", json={"ai_enabled": False})
+
+
+def test_estimates_learn_from_real_jobs(nas):
+    client, nasworker, _ = nas
+    from lpl import db
+    db.set_setting("nas_learned", "{}")
+    nasworker.learn("rawdenoise", {"input_mpix": 0.2, "total_ms": 5000})  # a small picture: ignored
+    assert nasworker.learned() == {}
+    nasworker.learn("rawdenoise", {"input_mpix": 10.0, "total_ms": 9000})
+    assert nasworker.rates()["rawdenoise"] == 0.9
+    nasworker.learn("rawdenoise", {"input_mpix": 20.0, "total_ms": 24000})
+    assert nasworker.learned()["rawdenoise"] == round(0.7 * 0.9 + 0.3 * 1.2, 4)
+    db.set_setting("nas_learned", "{}")
