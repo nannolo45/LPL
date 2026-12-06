@@ -119,6 +119,31 @@ def worker_cmd() -> Optional[List[str]]:
     return [str(p)] if p.is_file() else None
 
 
+_polite: Optional[List[str]] = None
+
+
+def polite() -> List[str]:
+    """What goes before the engine's command for a job: lowest CPU priority (nice 19, and the idle scheduling class
+    where the container allows it) and idle disk priority. The engine takes most of the cores for minutes or hours;
+    without this the library itself (photo lists, previews) crawled on the NAS while a job ran. LPL_NAS_POLITE=0
+    turns it off. The programs run the engine in their own place (exec), so its process id and Stop are unchanged."""
+    global _polite
+    if _polite is None:
+        pre: List[str] = []
+        if os.environ.get("LPL_NAS_POLITE", "1") != "0":
+            for name, args in (("nice", ["-n", "19"]), ("ionice", ["-c", "3"]), ("chrt", ["-i", "0"])):
+                exe = shutil.which(name)
+                if not exe:
+                    continue
+                try:  # tried once: a container may refuse one of them
+                    if subprocess.run([exe] + args + ["true"], capture_output=True, timeout=10).returncode == 0:
+                        pre += [exe] + args
+                except (OSError, subprocess.SubprocessError):
+                    pass
+        _polite = pre
+    return list(_polite)
+
+
 _engine_version: Dict[str, Any] = {}
 
 
@@ -705,7 +730,7 @@ class Worker:
         req = {"task": task, "options": opts, "items": items}
         n_total = max(prog["total"], 1)
         base_done = prog["done"]
-        p = subprocess.Popen(cmd + _common_args() + ["-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        p = subprocess.Popen(polite() + cmd + _common_args() + ["-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True, start_new_session=True)
         with self.lock:
             self.proc = p
@@ -1016,7 +1041,7 @@ def run_bench(job: Dict[str, Any]) -> str:
     items = [{"id": r["id"], "raw": str(scanner.abs_of(r["relpath"]))} for r in rows]
     cmd = worker_cmd()
     t0 = time.time()
-    p = subprocess.run(cmd + _common_args() + ["-"], input=json.dumps({"task": "bench", "items": items}),
+    p = subprocess.run(polite() + cmd + _common_args() + ["-"], input=json.dumps({"task": "bench", "items": items}),
                        capture_output=True, text=True, timeout=7200)
     res = None
     for line in p.stdout.splitlines():
