@@ -119,11 +119,31 @@ def worker_cmd() -> Optional[List[str]]:
     return [str(p)] if p.is_file() else None
 
 
+_engine_version: Dict[str, Any] = {}
+
+
 def engine_info() -> Optional[Dict[str, Any]]:
     try:
-        return json.loads((engine_dir() / "VERSION.json").read_text())
+        info = json.loads((engine_dir() / "VERSION.json").read_text())
     except (OSError, ValueError):
         return None
+    # the release engine-linux-04477d32-fc2b2cf8a17b wrote "darktable" as its version (a parsing slip in its pack
+    # script): ask the engine itself once
+    if info.get("darktable_version") in (None, "", "darktable"):
+        if "v" not in _engine_version:
+            _engine_version["v"] = None
+            cmd = worker_cmd()
+            if cmd:
+                try:
+                    p = subprocess.run(cmd + _common_args(), input='{"task":"info"}', capture_output=True, text=True, timeout=120)
+                    for line in p.stdout.splitlines():
+                        e = json.loads(line) if line.startswith("{") else {}
+                        if e.get("event") == "start":
+                            _engine_version["v"] = (e.get("engine") or {}).get("darktable_version")
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    pass
+        info["darktable_version"] = _engine_version.get("v")
+    return info
 
 
 # ---------------------------------------------------------------- settings
