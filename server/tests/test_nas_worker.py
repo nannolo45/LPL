@@ -415,3 +415,20 @@ def test_estimates_learn_from_real_jobs(nas):
     nasworker.learn("rawdenoise", {"input_mpix": 20.0, "total_ms": 24000})
     assert nasworker.learned()["rawdenoise"] == round(0.7 * 0.9 + 0.3 * 1.2, 4)
     db.set_setting("nas_learned", "{}")
+
+
+def test_engine_runs_at_lowest_priority(monkeypatch):
+    """A job's engine is started behind nice (and ionice / chrt where they work), so the library stays quick."""
+    import shutil
+    from lpl import nasworker
+    monkeypatch.setattr(nasworker, "_polite", None)
+    monkeypatch.delenv("LPL_NAS_POLITE", raising=False)
+    pre = nasworker.polite()
+    if shutil.which("nice"):
+        assert pre[:3] == [shutil.which("nice"), "-n", "19"]
+        import subprocess
+        assert subprocess.run(pre + ["nice"], capture_output=True, text=True).stdout.strip() == "19"
+    monkeypatch.setattr(nasworker, "_polite", None)
+    monkeypatch.setenv("LPL_NAS_POLITE", "0")
+    assert nasworker.polite() == []
+    monkeypatch.setattr(nasworker, "_polite", None)
