@@ -179,6 +179,75 @@ def status():
             "host_agent": config.host_agent if config.host else None}
 
 
+@app.get("/api/diag")
+def diag():
+    """Where the time goes on this machine, measured now: for "LPL is slow" (open it in the browser and send the text).
+    Seconds for the library's usual questions and for the disk, the machine's load and memory, the last scan. If
+    these are quick and the pages are slow, the time is lost between the server and the browser (network, VPN)."""
+    import threading
+    def timed(f):
+        t = time.perf_counter()
+        try:
+            v = f()
+        except Exception as e:  # noqa: BLE001
+            return {"error": str(e)}
+        return {"seconds": round(time.perf_counter() - t, 3), **(v or {})}
+    c = db.conn()
+    f0 = {"ratings": [], "labels": [], "subfolders": True}
+    def q(filters):
+        where, args, join = query.build_where(filters)
+        order = query.build_order([{"f": "taken", "d": "asc"}, {"f": "name", "d": "asc"}], 1, False)
+        n = c.execute("SELECT COUNT(*) n FROM photos p%s WHERE %s" % (join, where), args).fetchone()["n"]
+        rows = c.execute("SELECT %s FROM photos p%s WHERE %s ORDER BY %s LIMIT 300" % (query.SELECT_COLS, join, where, order), args).fetchall()
+        return {"photos": n, "rows": len(rows)}
+    def files():
+        rows = c.execute("SELECT id, relpath FROM photos WHERE missing=0 ORDER BY id DESC LIMIT 200").fetchall()
+        for r in rows:
+            try:
+                scanner.abs_of(r["relpath"]).stat()
+            except (OSError, ValueError):
+                pass
+        return {"files": len(rows)}
+    def previews():
+        rows = c.execute("SELECT id FROM photos WHERE missing=0 AND preview_state=1 ORDER BY id DESC LIMIT 40").fetchall()
+        size = 0
+        for r in rows:
+            try:
+                size += len(media.preview_paths(r["id"])[0].read_bytes())
+            except OSError:
+                pass
+        return {"previews": len(rows), "bytes": size}
+    out: Dict[str, Any] = {"build": build_info(), "server_time": time.time(), "scan": dict(scanner.status),
+                           "query_all": timed(lambda: q(f0)), "query_3_stars": timed(lambda: q({**f0, "ratings": [3]})),
+                           "query_all_again": timed(lambda: q(f0)),
+                           "status": timed(lambda: {"bytes": len(json.dumps(status(), default=str))}),
+                           "stat_200_photo_files": timed(files), "read_40_thumbnails": timed(previews),
+                           "threads": threading.active_count()}
+    try:
+        out["load"] = list(os.getloadavg()); out["cpus"] = os.cpu_count()
+    except OSError:
+        pass
+    try:
+        mem = {}
+        for line in open("/proc/meminfo"):
+            k, v = line.split(":", 1)
+            if k in ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree"):
+                mem[k] = int(v.split()[0]) // 1024
+        out["memory_mb"] = mem
+    except (OSError, ValueError):
+        pass
+    try:
+        out["db_mb"] = round(sum(f.stat().st_size for f in config.db_path.parent.glob(config.db_path.name + "*")) / 1e6, 1)
+    except OSError:
+        pass
+    try:
+        out["jobs_open"] = [dict(r) for r in c.execute("SELECT kind, status, agent_id, COUNT(*) n FROM jobs WHERE status IN "
+                                                        "('queued','taken','stopping') GROUP BY kind, status, agent_id")]
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
 @app.post("/api/scan")
 def start_scan(body: Dict[str, Any] = Body(default={})):
     import threading

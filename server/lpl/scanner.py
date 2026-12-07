@@ -52,8 +52,10 @@ def _excluded_abs() -> set:
 
 
 def _walk(root: Path, skip: set = frozenset(), side: Optional[list] = None):
-    """Photos under root. side, when given, collects (directory, name) of the *_nn.EXT.xmp files met on the way (versions)."""
+    """Photos under root, each with the names in its folder (so a sidecar that is not there costs no look at the
+    disk). side, when given, collects (directory, name) of the *_nn.EXT.xmp files met on the way (versions)."""
     for dirpath, dirnames, filenames in os.walk(root):
+        names = frozenset(filenames)
         dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in SKIP_DIRS
                        and str(Path(dirpath) / d) not in skip]
         for fn in filenames:
@@ -61,7 +63,7 @@ def _walk(root: Path, skip: set = frozenset(), side: Optional[list] = None):
                 continue
             ext = fn.rsplit(".", 1)[-1].lower() if "." in fn else ""
             if ext in SUPPORTED_EXTS:
-                yield Path(dirpath) / fn, ext
+                yield Path(dirpath) / fn, ext, names
             elif side is not None and ext == "xmp" and versions.parse_name(fn):
                 side.append((Path(dirpath), fn))
 
@@ -207,7 +209,8 @@ def scan(full: bool = False) -> None:
     if not _scan_lock.acquire(blocking=False):
         return
     try:
-        status.update(state="scanning", phase="listing files", done=0, total=0, error="")
+        t_scan = time.time()
+        status.update(state="scanning", phase="listing files", done=0, total=0, error="", started=t_scan)
         rts = roots()
         if not rts:
             status.update(state="idle", phase="", error="No folders yet: add one under 'Send to NAS' → Library folders.")
@@ -228,7 +231,7 @@ def scan(full: bool = False) -> None:
                 if r.is_dir():
                     yield from _walk(r, skip, side)
         offline = tuple("%s/" % n for n, r in rts if n and not r.is_dir())
-        for path, ext in walk_all():
+        for path, ext, names in walk_all():
             rel = rel_of(path)
             seen.add(rel)
             try:
@@ -243,6 +246,8 @@ def scan(full: bool = False) -> None:
                 alt = xmp.alt_sidecar_path(path)
                 xm = None
                 for cand in (sc, alt):
+                    if cand.name not in names:  # not in the folder: no need to ask the disk (two of three looks, x 67,000)
+                        continue
                     try:
                         xm = cand.stat().st_mtime
                         break
@@ -274,8 +279,9 @@ def scan(full: bool = False) -> None:
             with db.write_lock:
                 db.conn().executemany("UPDATE photos SET missing=1 WHERE id=?", [(m,) for m in missing])
                 db.conn().commit()
-        status.update(state="idle", phase="", last_scan=time.time())
-        log.info("scan done: %d new/changed, %d xmp changed, %d versions, %d missing", len(changed), len(xmp_changed), nv, len(missing))
+        status.update(state="idle", phase="", last_scan=time.time(), last_seconds=round(time.time() - t_scan, 1))
+        log.info("scan done in %.0f s: %d new/changed, %d xmp changed, %d versions, %d missing", time.time() - t_scan,
+                 len(changed), len(xmp_changed), nv, len(missing))
     except Exception as e:  # pragma: no cover
         log.exception("scan failed")
         status.update(state="error", error=str(e))
