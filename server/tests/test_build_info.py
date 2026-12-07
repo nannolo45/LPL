@@ -12,3 +12,12 @@ def test_version_file_wins_over_env(tmp_path, monkeypatch):
     assert api.build_info() == {"sha": "d926804", "date": "2026-12-03T18:18:00Z"}
     monkeypatch.setenv("LPL_VERSION_FILE", str(tmp_path / "missing.json"))
     assert api.build_info()["sha"] == "ef89485"
+
+
+def test_diag_times_the_usual_questions(client):
+    """GET /api/diag: seconds for the library's queries and the disk, load, memory, the last scan (for "LPL is slow")."""
+    d = client.get("/api/diag").json()
+    for k in ("query_all", "query_3_stars", "status", "stat_200_photo_files", "read_40_thumbnails"):
+        assert "seconds" in d[k], d[k]
+    assert d["query_all"]["photos"] >= 3 and d["query_all"]["rows"] >= 3
+    assert d["scan"].get("last_seconds") is not None and "build" in d
