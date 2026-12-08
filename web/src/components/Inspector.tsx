@@ -16,7 +16,7 @@ import { bumpVersions } from '../versions'
 import { useVersionsFor, VersionsStrip } from './Versions'
 import { updatePreviews } from './RenderProgress'
 import { processOnNas, NasMade } from './NasDialog'
-import { downloadHint, downloadLabel, downloadPhotos } from '../download'
+import { downloadFull, downloadHint, downloadLabel, downloadPhotos, nasCanExport } from '../download'
 
 /** s.meta for one version of the photos (R17): sends `version`, and has the versions strip load again afterwards. */
 export function metaFor(meta: (b: Record<string, unknown>, ids?: number[]) => Promise<void>, version?: number) {
@@ -369,6 +369,7 @@ export function Inspector() {
           <div className="row wrap" style={{ gap: 6 }}>  {/* download to this computer (8 Dec): one file, or a zip for several */}
             <button className="btn" title={downloadHint('original')} onClick={() => downloadPhotos(photos.map(p => p.id), 'original')}>{downloadLabel('original', photos.length)}</button>
             <button className="btn" title={downloadHint('jpeg')} onClick={() => downloadPhotos(photos.map(p => p.id), 'jpeg')}>{downloadLabel('jpeg', photos.length)}</button>
+            {!s.isLocal && nasCanExport(s.agents) && <button className="btn" title={downloadHint('full')} onClick={() => downloadFull(photos.map(p => p.id), s.toast)}>{downloadLabel('full', photos.length)}</button>}
           </div>
           <SeriesPicker ids={photos.map(p => p.id)} />
           <HideButton photos={photos} />

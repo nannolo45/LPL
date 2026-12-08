@@ -22,7 +22,7 @@ import { DeviceSheet, useEditTarget } from './DeviceSheet'
 import { SeriesLine, usePhotoSeries } from './SeriesLine'
 import { IC, MenuSheet, MHeader } from './PhoneLibrary'
 import { updatePreviews } from './RenderProgress'
-import { downloadPhotos } from '../download'
+import { downloadFull, downloadPhotos, nasCanExport } from '../download'
 
 const K_SECTIONS = 'lpl.phone.photoSections'
 const store = {
@@ -156,6 +156,7 @@ export function PhonePhotoPage({ id, onBack, onNewTab, onOpenFolder, onOpenSerie
     ['Open in new tab', onNewTab],
     s.isLocal ? null : ['Send to device…', () => setSend(true)],
     ['Download JPEG', () => downloadPhotos([p.id], 'jpeg')],  // 8 Dec: to the phone, as LPL shows it
+    !s.isLocal && nasCanExport(s.agents) ? ['Download full-size JPEG', () => downloadFull([p.id], s.toast)] : null,
     ['Download original', () => downloadPhotos([p.id], 'original')],
     ['Versions', () => reveal('[data-part="versions"]')],
     ['Edit record', () => reveal('[data-part="edits"]')],

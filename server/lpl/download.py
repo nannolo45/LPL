@@ -4,17 +4,20 @@
 GET  /api/photos/{pid}/jpeg          the photo as LPL shows it (its large preview: the cover version, with its edits)
 GET  /api/download?ids=1,2&kind=...  a zip; POST takes the same fields as a form, for selections too long for a URL
 
-kind: "original" (the file on the NAS, with its darktable sidecars .xmp) or "jpeg" (the large previews). The zip is
+kind: "original" (the file on the NAS, with its darktable sidecars .xmp), "jpeg" (the large previews) or "full" (the
+edit at full resolution, exported by the NAS worker: POST /api/download/full first renders the photos that have no
+up-to-date one, then the client downloads when that job ends). The zip is
 streamed as it is written (stored, not compressed: photos do not compress), so the download starts at once and
 nothing is staged on the NAS. Photos whose file or preview is missing are listed in a MISSING.txt in the zip."""
+import json
 import time
 from typing import Iterator, List, Optional, Tuple
 from pathlib import Path
 from urllib.parse import parse_qs
 import zipfile
 
-from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from . import db, media, scanner, versions
 
@@ -60,6 +63,69 @@ def jpeg_name(filename: str) -> str:
     return stem + ".jpg"
 
 
+# ---------------------------------------------------------------- full resolution (the NAS worker's export)
+FULL_OPTIONS = {"format": "jpeg", "quality": 95, "for_download": True}
+
+
+def _edit_mtime(pid: int, n: int) -> float:
+    """When the version's edit last changed (its sidecar's mtime; 0 without one)."""
+    for v in versions.list_versions(pid):
+        if int(v["n"]) == n:
+            return float(v.get("mtime") or 0)
+    return 0.0
+
+
+def full_path(pid: int) -> Optional[Path]:
+    """The newest full-size JPEG the NAS exported for download of the photo's cover version, if it is not older
+    than that version's edit and still on disk."""
+    n = versions.cover_of(pid)
+    since = _edit_mtime(pid, n)
+    rows = db.conn().execute(
+        "SELECT r.out_path, r.ended, j.payload FROM nas_results r JOIN jobs j ON j.id=r.job_id "
+        "WHERE r.photo_id=? AND r.state='done' AND j.kind='export' ORDER BY r.ended DESC LIMIT 50", (pid,)).fetchall()
+    for r in rows:
+        try:
+            pl = json.loads(r["payload"] or "{}")
+        except ValueError:
+            continue
+        o = pl.get("options") or {}
+        if not o.get("for_download") or int(pl.get("cover", 0)) != n or (r["ended"] or 0) < since:
+            continue
+        p = Path(r["out_path"] or "")
+        if p.is_file():
+            return p
+    return None
+
+
+def prepare_full(ids: List[int]) -> dict:
+    """{ready: [ids], job: {id, estimate} | None, refused: message | None}. The photos without an up-to-date
+    full-size JPEG get one NAS export job per cover version (the version's own edit is sent with it)."""
+    from . import nasworker
+    ready = [i for i in ids if _row(i) and full_path(i) is not None]
+    todo = [i for i in ids if _row(i) and i not in ready]
+    out = {"ready": ready, "job": None, "jobs": [], "refused": None}
+    if not todo:
+        return out
+    est = nasworker.check_job("export", todo, dict(FULL_OPTIONS))
+    if est.get("refuse"):
+        out["refused"] = est["refuse"]
+        return out
+    by_cover: dict = {}
+    for i in todo:
+        by_cover.setdefault(versions.cover_of(i), []).append(i)
+    for n, group in sorted(by_cover.items()):
+        xmps = {}
+        if n:
+            for i in group:
+                sc = versions.version_path(scanner.abs_of(_row(i)["relpath"]), n)
+                if sc.is_file():
+                    xmps[i] = sc.read_text(encoding="utf-8", errors="replace")
+        jid = nasworker.create_job("export", group, {"options": dict(FULL_OPTIONS), "cover": n}, xmps or None)
+        out["jobs"].append(jid)
+    out["job"] = {"id": out["jobs"][0], "estimate": est}
+    return out
+
+
 def _sidecars(pid: int, img: Path) -> List[Path]:
     ns = {0} | {int(v["n"]) for v in versions.list_versions(pid)}
     return [p for p in (versions.version_path(img, n) for n in sorted(ns)) if p.is_file()]
@@ -87,6 +153,13 @@ def _files(ids: List[int], kind: str) -> Tuple[List[Tuple[Path, str]], List[str]
     for pid in ids:
         r = _row(pid)
         if not r:
+            continue
+        if kind == "full":
+            p = full_path(pid)
+            if p is None:
+                missing.append("%s: no full-size JPEG of the current edit (render it again)" % r["relpath"])
+                continue
+            out.append((p, unique(jpeg_name(r["filename"]))))
             continue
         if kind == "jpeg":
             p = jpeg_path(pid)
@@ -145,15 +218,17 @@ def _ids(raw: str) -> List[int]:
 
 
 def _zip(ids: List[int], kind: str, name: str):
-    if kind not in ("original", "jpeg"):
-        raise HTTPException(400, "kind must be original or jpeg")
+    if kind not in ("original", "jpeg", "full"):
+        raise HTTPException(400, "kind must be original, jpeg or full")
     if not ids:
         raise HTTPException(400, "no photos")
     files, missing = _files(ids, kind)
     if not files:
         raise HTTPException(404, "; ".join(missing[:5]) or "photos not found")
+    if kind == "full" and len(ids) == 1:  # one photo: its file, no zip
+        return FileResponse(files[0][0], media_type="image/jpeg", filename=files[0][1])
     zname = "".join(c for c in (name or "") if c.isalnum() or c in " -_.()").strip()[:80] or \
-        "LPL %d photo%s%s" % (len(ids), "" if len(ids) == 1 else "s", " (JPEG)" if kind == "jpeg" else "")
+        "LPL %d photo%s%s" % (len(ids), "" if len(ids) == 1 else "s", {"jpeg": " (JPEG)", "full": " (full-size JPEG)"}.get(kind, ""))
     if not zname.lower().endswith(".zip"):
         zname += ".zip"
     from urllib.parse import quote
@@ -173,6 +248,18 @@ async def download_post(request: Request):
     q = parse_qs((await request.body()).decode("utf-8", "replace"))
     first = lambda k, d="": (q.get(k) or [d])[0]  # noqa: E731
     return _zip(_ids(",".join(q.get("ids") or [])), first("kind", "original"), first("name"))
+
+
+@router.post("/api/download/full")
+def download_full_prepare(body: dict = Body(...)):
+    """{ids} -> what prepare_full says. 409 {refused} when the NAS cannot export (no engine, too little memory)."""
+    ids = _ids(",".join(str(i) for i in (body.get("ids") or [])))
+    if not ids:
+        raise HTTPException(400, "no photos")
+    out = prepare_full(ids)
+    if out["refused"]:
+        return JSONResponse({"error": "refused", "message": out["refused"], **out}, status_code=409)
+    return out
 
 
 @router.get("/api/photos/{pid}/jpeg")
