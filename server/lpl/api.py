@@ -1120,6 +1120,8 @@ from . import hosting  # noqa: E402  a PC hosting its own folders for its other 
 app.include_router(hosting.router)
 from . import nasworker  # noqa: E402  the NAS as a worker: darktable's engine in the container (docs/nas-worker.md)
 app.include_router(nasworker.router)
+from . import download  # noqa: E402  photo downloads, one or a zip (8 Dec 2026)
+app.include_router(download.router)
 
 
 def list_agents() -> List[dict]:

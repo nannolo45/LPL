@@ -31,6 +31,7 @@ import { copyPhoneTab, setPhoneLayout, usePhoneLayout } from '../phonestate'
 import { NewSeriesSheet } from './NewSeries'
 import { RenderDialog, RenderProgress } from './RenderProgress'
 import { NasDialog } from './NasDialog'
+import { downloadLabel, downloadPhotos } from '../download'
 
 type Tab = 'lib' | 'folders' | 'series'  // (same as PhoneTab; the Devices page is not a tab: `devices` below)
 
@@ -318,6 +319,11 @@ export function MobileApp() {
         return <Sheet title={`${s.sel.length} selected`} onClose={close}>
           <button className="btn big" onClick={() => { if (allSel) s.setSel([]); else s.selectAll(); close() }}>{allSel ? 'Select none' : 'Select all'}</button>
           {!allSel && <button className="btn big" onClick={() => { s.setSel([]); close() }}>Select none</button>}
+          {(() => { const ids = selectionIds(s.items.map(x => x.id), s.sel)  // 8 Dec: download to the phone
+            return <>
+              <button className="btn big" onClick={() => { downloadPhotos(ids, 'original'); close() }}>{downloadLabel('original', ids.length)}</button>
+              <button className="btn big" onClick={() => { downloadPhotos(ids, 'jpeg'); close() }}>{downloadLabel('jpeg', ids.length)}</button>
+            </> })()}
           <button className="btn big" onClick={() => { s.hidePhotos(s.sel, !hidden); close() }}>{hidden ? 'Unhide' : 'Hide from the library'}</button>
           {(() => {  // 4 Dec (owner): show when the selected photos are already in the tray; then the button takes them out
             const inTray = new Set(tray.get()), there = s.sel.filter(id => inTray.has(id)).length, allIn = there > 0 && there === s.sel.length
