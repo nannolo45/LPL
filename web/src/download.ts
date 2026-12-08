@@ -1,27 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Download photos to this device (8 Dec 2026): one photo as its file, several as a zip the server streams
 // (server/lpl/download.py). "original": the file on the NAS (in a zip, with its darktable sidecars); "jpeg": the photo
-// as LPL shows it, with its edits, at preview size.
-export type DownloadKind = 'original' | 'jpeg'
+// as LPL shows it, with its edits, at preview size; "full": the edit at full resolution, exported by the NAS worker
+// (rendered first when there is no up-to-date one: the download starts when that job ends).
+import { call } from './api'
+
+export type DownloadKind = 'original' | 'jpeg' | 'full'
 
 export const originalUrl = (id: number) => `/api/photos/${id}/original`
 export const jpegUrl = (id: number) => `/api/photos/${id}/jpeg`
 
 /** The label of the action: "Download original", "Download 12 originals (zip)", "Download JPEG", ... */
 export function downloadLabel(kind: DownloadKind, n: number): string {
+  if (kind === 'full') return n > 1 ? `Download ${n} full-size JPEGs (zip)` : 'Download full-size JPEG'
   if (kind === 'jpeg') return n > 1 ? `Download ${n} JPEGs (zip)` : 'Download JPEG'
   return n > 1 ? `Download ${n} originals (zip)` : 'Download original'
 }
 
 export const downloadHint = (kind: DownloadKind) => kind === 'jpeg'
   ? 'As LPL shows it, with the edits, at preview size'
+  : kind === 'full' ? 'The edit at full resolution: the NAS renders it with darktable first if needed'
   : 'The file as it is on the NAS; a zip also has the darktable edits (.xmp)'
+
+/** Full-size JPEGs need darktable's engine on the NAS (the device "NAS" with the export cap). */
+export const nasCanExport = (agents: { id: string; online: boolean; caps?: string[] }[]) =>
+  agents.some(a => a.id === 'nas' && a.online && (a.caps || []).includes('export'))
 
 export function downloadPhotos(ids: number[], kind: DownloadKind): void {
   if (!ids.length) return
   if (ids.length === 1) {  // one photo: its own file, no zip
     const a = document.createElement('a')
-    a.href = kind === 'jpeg' ? jpegUrl(ids[0]) : originalUrl(ids[0])
+    a.href = kind === 'jpeg' ? jpegUrl(ids[0]) : kind === 'full' ? `/api/download?kind=full&ids=${ids[0]}` : originalUrl(ids[0])
     a.download = ''
     document.body.appendChild(a); a.click(); a.remove()
     return
@@ -33,4 +42,30 @@ export function downloadPhotos(ids: number[], kind: DownloadKind): void {
     const i = document.createElement('input'); i.type = 'hidden'; i.name = k; i.value = v; f.appendChild(i)
   }
   document.body.appendChild(f); f.submit(); f.remove()
+}
+
+type FullPrep = { ready: number[]; jobs: number[]; job: { id: number; estimate: { text?: string } } | null }
+const DONE = ['done', 'failed', 'stopped']
+
+/** Full-size JPEGs: the NAS renders the photos that have none of their current edit, then the download starts. The
+ *  renders also stay in each photo's Exports, so closing the page loses nothing. */
+export async function downloadFull(ids: number[], toast: (m: string) => void): Promise<void> {
+  if (!ids.length) return
+  let r: FullPrep
+  try { r = await call<FullPrep>('POST', '/api/download/full', { ids }) } catch (e: any) { toast(e.message); return }
+  if (r.job) {
+    const n = ids.length - r.ready.length, about = r.job.estimate?.text
+    toast(`The NAS is rendering ${n} full-size JPEG${n > 1 ? 's' : ''}${about ? ` (${about})` : ''}. The download starts when ${n > 1 ? 'they are' : 'it is'} ready.`)
+    let failed = 0
+    for (const jid of r.jobs) {
+      for (;;) {
+        await new Promise(res => setTimeout(res, 3000))
+        let st: { status: string; failed: number }
+        try { st = await call('GET', `/api/nas/jobs/${jid}`) } catch { continue }
+        if (DONE.includes(st.status)) { failed += st.failed || (st.status === 'done' ? 0 : 1); break }
+      }
+    }
+    if (failed && failed >= n && !r.ready.length) { toast('The NAS could not render the full-size JPEG' + (n > 1 ? 's' : '') + ': see the NAS job on the Devices page.'); return }
+  }
+  downloadPhotos(ids, 'full')
 }

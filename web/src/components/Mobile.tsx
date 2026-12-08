@@ -31,7 +31,7 @@ import { copyPhoneTab, setPhoneLayout, usePhoneLayout } from '../phonestate'
 import { NewSeriesSheet } from './NewSeries'
 import { RenderDialog, RenderProgress } from './RenderProgress'
 import { NasDialog } from './NasDialog'
-import { downloadLabel, downloadPhotos } from '../download'
+import { downloadFull, downloadLabel, downloadPhotos, nasCanExport } from '../download'
 
 type Tab = 'lib' | 'folders' | 'series'  // (same as PhoneTab; the Devices page is not a tab: `devices` below)
 
@@ -323,6 +323,7 @@ export function MobileApp() {
             return <>
               <button className="btn big" onClick={() => { downloadPhotos(ids, 'original'); close() }}>{downloadLabel('original', ids.length)}</button>
               <button className="btn big" onClick={() => { downloadPhotos(ids, 'jpeg'); close() }}>{downloadLabel('jpeg', ids.length)}</button>
+              {!s.isLocal && nasCanExport(s.agents) && <button className="btn big" onClick={() => { downloadFull(ids, s.toast); close() }}>{downloadLabel('full', ids.length)}</button>}
             </> })()}
           <button className="btn big" onClick={() => { s.hidePhotos(s.sel, !hidden); close() }}>{hidden ? 'Unhide' : 'Hide from the library'}</button>
           {(() => {  // 4 Dec (owner): show when the selected photos are already in the tray; then the button takes them out

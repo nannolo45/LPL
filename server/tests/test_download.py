@@ -2,6 +2,8 @@
 """Downloads from the browser (8 Dec 2026): zip of originals with sidecars, zip of JPEGs, name clashes, MISSING.txt,
 the form post, one photo's JPEG."""
 import io
+import json
+import time
 import zipfile
 
 from lpl import db, media, scanner
@@ -77,3 +79,48 @@ def test_bad_requests(client):
     assert client.get("/api/download", params={"ids": "", "kind": "original"}).status_code == 400
     assert client.get("/api/download", params={"ids": "1", "kind": "tiff"}).status_code == 400
     assert client.get("/api/download", params={"ids": "999999"}).status_code == 404
+
+
+# ---------------------------------------------------------------- full resolution, rendered by the NAS (fake engine)
+from test_nas_worker import nas, originals, run_next  # noqa: E402,F401  the fake-engine fixture
+
+
+def test_full_size_jpeg_rendered_then_downloaded(nas):
+    client, nasworker, log = nas
+    ids = originals()[:2]
+    # nothing rendered yet: a NAS export job is queued for both, and the zip has only MISSING.txt
+    r = client.post("/api/download/full", json={"ids": ids})
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["ready"] == [] and j["job"] and len(j["jobs"]) == 1
+    assert client.get("/api/download", params={"ids": ",".join(map(str, ids)), "kind": "full"}).status_code == 404
+    run_next(nasworker)
+    assert nasworker.job_state(j["job"]["id"])["status"] == "done"
+    # now both are ready: no new job, a zip of two JPEGs; one photo alone is its file
+    j2 = client.post("/api/download/full", json={"ids": ids}).json()
+    assert sorted(j2["ready"]) == sorted(ids) and j2["job"] is None
+    z = _zip(client.get("/api/download", params={"ids": ",".join(map(str, ids)), "kind": "full"}))
+    assert len([n for n in z.namelist() if n.endswith(".jpg")]) == 2 and "MISSING.txt" not in z.namelist()
+    one = client.get("/api/download", params={"ids": str(ids[0]), "kind": "full"})
+    assert one.status_code == 200 and one.headers["content-type"] == "image/jpeg"
+    # a newer edit makes the render stale: it is rendered again
+    from lpl import db
+    with db.write_lock:
+        db.conn().execute("UPDATE photos SET xmp_mtime=? WHERE id=?", (time.time() + 60, ids[0]))
+        db.conn().execute("UPDATE photo_versions SET mtime=? WHERE photo_id=?", (time.time() + 60, ids[0]))
+        db.conn().commit()
+    j3 = client.post("/api/download/full", json={"ids": ids}).json()
+    assert j3["ready"] == [ids[1]] and j3["job"]
+    run_next(nasworker)
+    req = [json.loads(x) for x in log.read_text().splitlines()][-1]["req"]
+    assert req["options"]["format"] == "jpeg" and "max_width" not in req["options"]  # full size
+    assert [it["id"] for it in req["items"]] == [ids[0]]
+
+
+def test_full_size_refused_without_engine(clean, monkeypatch):
+    monkeypatch.setenv("LPL_ENGINE_CMD", "")
+    monkeypatch.setenv("LPL_ENGINE_DIR", "/nonexistent")
+    from lpl import db
+    pid = db.conn().execute("SELECT id FROM photos LIMIT 1").fetchone()[0]
+    r = clean.post("/api/download/full", json={"ids": [pid]})
+    assert r.status_code == 409 and r.json()["message"]
