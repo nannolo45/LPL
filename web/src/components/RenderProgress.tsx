@@ -51,16 +51,18 @@ export function RenderDialog() {
     window.addEventListener(ASK, h)
     return () => window.removeEventListener(ASK, h)
   }, [])
-  if (!ask) return null
   const close = () => setAsk(null)
+  // before the early return: a hook after it ran only once the dialog opened, and React then threw
+  // ("Rendered more hooks than during the previous render") and blanked the whole app
   useBackLayer(ask != null, close)  // the phone's Back closes it
+  if (!ask) return null
   const count = n ? (everything ? n.all : n.stale) : 0
   const go = () => {
     setBusy(true)
     const ids = [...picked]
     try { localStorage.setItem('lpl.renderpcs', JSON.stringify(ids)) } catch { /* ignore */ }
     api.previewsRender({ ...ask.scope, ...(everything ? { all: true } : {}), agent_ids: ids })
-      .then(r => { s.toast(`Rendering ${r.count} preview${r.count === 1 ? '' : 's'} on ${r.agent_name}.`); window.dispatchEvent(new Event(REFRESH)); close() })
+      .then(r => { s.toast(`Rendering ${r.count} preview${r.count === 1 ? '' : 's'} on ${r.agent_name}: the bar at the top shows how far it is.`); window.dispatchEvent(new Event(REFRESH)); close() })
       .catch(e => { s.toast(e.message); setBusy(false) })
   }
   const big = s.isMobile ? ' big' : ''
