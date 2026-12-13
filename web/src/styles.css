@@ -1289,3 +1289,15 @@ body.phone-ui {
 .phone-ui .strip.phone .lane-h { gap: var(--sp-1); }
 .phone-ui .strip.phone .lane-n { font-size: var(--fs-secondary); color: var(--muted); }
 .phone-ui .strip.phone .lane-name { flex: 0 1 auto; }
+
+/* phone: photo + panel split with a grab handle (phonesplit.ts, docs/phone-resizable-split.md) */
+.pp-split { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.pp-split > .scroll { flex: 1 1 0; }
+.pp-photo.split { aspect-ratio: auto; min-height: 0; }
+.psplit { flex: 0 0 auto; height: 24px; display: flex; align-items: center; justify-content: center; touch-action: none; cursor: row-resize; user-select: none; -webkit-user-select: none; background: var(--bg, #1a1a1c); border-bottom: 1px solid var(--line, #2a2a2e); outline: none; }
+.psplit-grip { width: 44px; height: 5px; border-radius: 3px; background: #5a5a62; transition: background .12s, width .12s; }
+.psplit.on .psplit-grip, .psplit:focus-visible .psplit-grip { background: var(--accent, #E8A33D); width: 56px; }
+.dfv-split { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.dfv-split.on .dfv-stage { min-height: 0; }
+.dfv-split.on .psplit { background: #1f1f23; border-bottom: 0; border-radius: 16px 16px 0 0; }
+.dfv-split.on .dfv-sheet { flex: 1 1 0; min-height: 0; max-height: none; border-radius: 0; padding-top: 4px; }

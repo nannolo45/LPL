@@ -20,7 +20,8 @@ import { useVersionsFor, VersionsStrip } from './Versions'
 import { useListTitle } from './PhoneEdit'
 import { DeviceSheet, useEditTarget } from './DeviceSheet'
 import { SeriesLine, usePhotoSeries } from './SeriesLine'
-import { IC, MenuSheet, MHeader } from './PhoneLibrary'
+import { IC, MenuSheet, MHeader, useOrient } from './PhoneLibrary'
+import { usePhoneSplit } from './SplitHandle'
 import { updatePreviews } from './RenderProgress'
 import { downloadFull, downloadPhotos, nasCanExport } from '../download'
 
@@ -125,6 +126,10 @@ export function PhonePhotoPage({ id, onBack, onNewTab, onOpenFolder, onOpenSerie
   useEffect(() => { scrollRef.current?.scrollTo?.({ top: 0 }) }, [id])
   // swipe on the photo: not while pinching (two fingers at any point) or in full screen; a swipe is not a tap
   const touch = useRef<{ x: number; y: number; t: number; multi: boolean; swiped: boolean } | null>(null)
+  // 13 Dec: upright, the photo stays on top and a handle between it and the controls resizes the two (phonesplit.ts);
+  // on its side, the page scrolls as one, as before
+  const sp = usePhoneSplit('photo', 0.4)
+  const split = useOrient() === 'up'
   if (!p) return null
   const view = vv.view ?? p
   const nav = (d: number) => {
@@ -172,11 +177,15 @@ export function PhonePhotoPage({ id, onBack, onNewTab, onOpenFolder, onOpenSerie
           <button className="iconbtn" aria-label="View full screen" onClick={openFull}>{FS_ICON}</button>
           <button className="iconbtn" aria-label="More options" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(true)}>{IC.more}</button>
         </>} />
-      <div className="scroll pp" ref={scrollRef} style={{ padding: 0 }}>
-        <div className={'pp-photo' + (view.rating === -1 ? ' rejected' : '')} role="button" aria-label="View full screen. Swipe for the next or previous photo"
-          onClick={onClick} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
-          <Thumb p={p} size="l" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-        </div>
+      {(() => {
+        const photo = (
+          <div className={'pp-photo' + (split ? ' split' : '') + (view.rating === -1 ? ' rejected' : '')} role="button" aria-label="View full screen. Swipe for the next or previous photo"
+            style={split ? { flex: '0 0 ' + sp.pct } : undefined}
+            onClick={onClick} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
+            <Thumb p={p} size="l" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+          </div>
+        )
+        const panel = (
         <div className="col" style={{ padding: '12px 16px 24px', gap: 14 }}>
           <div className="col pp-name">
             <b className="ellipsis">{!!p.hidden && <span className="m-hid inline">hidden</span>}{p.filename}</b>
@@ -209,7 +218,15 @@ export function PhonePhotoPage({ id, onBack, onNewTab, onOpenFolder, onOpenSerie
             </Fold>
           </div>
         </div>
-      </div>
+        )
+        return split
+          ? <div className="pp-split" ref={sp.area}>
+              {photo}
+              {sp.handle}
+              <div className="scroll pp" ref={scrollRef} style={{ padding: 0 }}>{panel}</div>
+            </div>
+          : <div className="scroll pp" ref={scrollRef} style={{ padding: 0 }}>{photo}{panel}</div>
+      })()}
       {menu && <MenuSheet items={menuItems} onClose={() => setMenu(false)} />}
     </>
   )
