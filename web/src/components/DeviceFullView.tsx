@@ -12,6 +12,8 @@ import { ago } from '../transfer'
 import { exifLine, fmtDay } from '../fields'
 import type { Actions } from './Devices'
 import { rowInfos } from './Devices'
+import { usePhoneSplit } from './SplitHandle'
+import { useOrient } from './PhoneLibrary'
 
 export interface FullView { agent: string; order: number[]; id: number }
 
@@ -25,6 +27,10 @@ export function DeviceFullView({ a, view, setView, act, now, sel, setSel }: { a:
   const [photo, setPhoto] = useState<Photo | null>(null)
   const touch = useRef<{ x: number; y: number } | null>(null)
   const strip = useRef<HTMLDivElement>(null)
+  // 13 Dec: on the phone, upright, a handle between the photo and the sheet resizes the two (phonesplit.ts)
+  const sp = usePhoneSplit('devices', 0.55)
+  const orient = useOrient()
+  const split = phone && orient === 'up'
 
   const close = () => setView(null)
   const go = (d: number) => {
@@ -140,11 +146,14 @@ export function DeviceFullView({ a, view, setView, act, now, sel, setSel }: { a:
         <div className="col grow" style={{ minWidth: 0 }}><span className="ellipsis">{row?.filename || `photo ${view.id}`}</span><span className="tiny muted">{name} · {where}</span></div>
         <button className={'btn ghost big dfv-pick' + (chosen ? ' on' : '')} aria-pressed={chosen} aria-label={chosen ? 'Unselect' : 'Select'} onClick={toggle}>✓</button>
       </div>
-      <div className="dfv-stage" {...swipe}>{img}</div>
-      <div className="dfv-sheet">
-        {st && <div className={'dfv-state ' + st.cls}><b>{st.head}</b>{st.text && <span className="small">{st.text}</span>}</div>}
-        {info}
-        {buttons}
+      <div className={'dfv-split' + (split ? ' on' : '')} ref={sp.area}>
+        <div className="dfv-stage" style={split ? { flex: '0 0 ' + sp.pct } : undefined} {...swipe}>{img}</div>
+        {split && sp.handle}
+        <div className="dfv-sheet">
+          {st && <div className={'dfv-state ' + st.cls}><b>{st.head}</b>{st.text && <span className="small">{st.text}</span>}</div>}
+          {info}
+          {buttons}
+        </div>
       </div>
     </div>
   )
