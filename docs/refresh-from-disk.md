@@ -28,3 +28,12 @@ frame) stayed on the old preview while a PC was online.
   NAS" (or that nobody can render now). `last_result.render = {count, where, stale?, why?, waiting?}`.
 - NAS setting "Previews after a sync: When no PC is online": with a PC online, an edit still out of date 15 minutes
   after its XMP changed (`AUTO_RENDER_PC_GRACE`) is rendered on the NAS anyway.
+
+## A chosen device renders new edits (18 Dec 2026, later)
+
+Settings › Devices & library › **Render previews of new edits on**: Off, the NAS (when its worker can render) or a
+PC that announced rendering. Whenever that device is online, LPL (`server/lpl/autorender.py`, every 30 s) sends it
+the edits whose preview is out of date, 2 minutes after their XMP last changed, 200 per job, one job at a time;
+edits made while it was offline are sent when it is back. Only edits from when the device was chosen (`since`), not
+the old backlog (Refresh or "preview not updated" › Update previews handle that). `GET/PUT /api/previews/auto
+{device}`. Photos already in a waiting render job are never queued twice (also by the NAS's own auto render).

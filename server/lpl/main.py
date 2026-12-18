@@ -58,6 +58,8 @@ def create_app():
         autotag.start_background()
         from . import nasworker  # the NAS as a worker (docs/nas-worker.md)
         nasworker.start_background()
+        from . import autorender  # new edits rendered on a chosen device whenever it is online
+        autorender.start_background()
     if config.multi_root:  # darktable on this PC edits the photos in place
         from . import localedit
         localedit.start_background()

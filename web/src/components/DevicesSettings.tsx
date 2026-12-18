@@ -3,7 +3,7 @@
 // darktable when they have arrived; the time left in the top bar), each device's details (system, the
 // darktable bridge's status, its local library, taking an offline device off the list) and the library on
 // the NAS (photo count, scanner, rescans, version).
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Agent, api } from '../api'
 import { useStore } from '../store'
 import { agentLabel, devicePills, serverNow } from '../devices'
@@ -39,6 +39,39 @@ function ExportsFolder() {
         <span className="tiny muted">Where exports from the darktable app are stored, in the photo's folder path. Empty: the “exports” folder in the library. Not scanned as photos.</span>
       </div>
       <input value={v} placeholder="exports" aria-label="Exports folder" onChange={e => setV(e.target.value)} onBlur={() => v !== (st.exportsFolder || '') && setSetting('exportsFolder', v.trim())} />
+    </div>
+  )
+}
+
+interface AutoDev { id: string; name: string; online: boolean; can: boolean; why?: string | null }
+
+/** New edits (a rotation, a frame, any darktable change) get their preview rendered on the chosen device whenever
+ * it is online (server/lpl/autorender.py). */
+function AutoRender() {
+  const s = useStore()
+  const [st, setSt] = useState<{ device: string | null; devices: AutoDev[] } | null>(null)
+  useEffect(() => { api.autoRender().then(setSt).catch(() => {}) }, [])
+  if (!st) return null
+  const label = 'Render previews of new edits on'
+  const pick = (device: string | null) => api.setAutoRender(device).then(r => {
+    setSt(r)
+    const d = r.devices.find(x => x.id === device)
+    s.toast(device ? `New edits are rendered on ${d?.name || device} whenever it is online` : 'Previews of new edits: as before (no chosen device)')
+  }).catch(e => s.toast(e.message))
+  const cur = st.devices.find(d => d.id === st.device)
+  return (
+    <div className="setrow">
+      <div className="col" style={{ gap: 2, minWidth: 0, flex: '1 1 240px' }}>
+        <span className="small">{label}</span>
+        <span className="tiny muted">Whenever this device is online, LPL sends it every edit whose preview does not show it yet (a rotation, a frame, a style), 2 minutes after darktable wrote it, and edits made while it was away when it is back. Only edits from now on. Off: previews are rendered as before (leaving darkroom, or the NAS's own setting).</span>
+        {cur && !cur.online && <span className="tiny" style={{ color: 'var(--accent)' }}>{cur.name} is offline now: its edits wait for it.</span>}
+        {cur && cur.online && !cur.can && cur.why && <span className="tiny" style={{ color: '#ff8b8e' }}>{cur.name} can't render now: {cur.why}</span>}
+      </div>
+      <select aria-label={label} value={st.device || ''} onChange={e => pick(e.target.value || null)}>
+        <option value="">Off</option>
+        {st.devices.map(d => <option key={d.id} value={d.id}>{d.name}{d.online ? '' : ' (offline)'}</option>)}
+        {st.device && !cur && <option value={st.device}>{st.device} (gone)</option>}
+      </select>
     </div>
   )
 }
@@ -142,6 +175,7 @@ export function DevicesSettings() {
           help="Off: the top bar shows only how many photos have arrived. The Devices page always shows the estimate." />
         <Switch k="devicesAutoMerge" label="Merge a reinstalled agent into its old entry"
           help="On: when the agent is installed again on a computer LPL knows, the old entry is folded into the new one without asking. Off: both are listed and you merge them here." />
+        <AutoRender />
         <ExportsFolder />
         <SharedPolicy />
         <span className="caps" style={{ marginTop: 10 }}>Devices</span>

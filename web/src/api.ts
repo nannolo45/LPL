@@ -242,6 +242,8 @@ export const api = {
   sendNasFolders: (year: string) => call<{ folders: string[]; suggested_parent: string }>('GET', '/api/send/nas-folders?year=' + year),
   sendPlan: (body: SendRequest) => call<{ count: number; bytes: number; already_sent: number; folders: { path: string; count: number }[] }>('POST', '/api/send/plan', body),
   sendStart: (body: SendRequest) => call<{ total: number; folders: string[] }>('POST', '/api/send/start', body),
+  autoRender: () => call<{ device: string | null; devices: { id: string; name: string; online: boolean; can: boolean; why?: string | null }[] }>('GET', '/api/previews/auto'),
+  setAutoRender: (device: string | null) => call<{ device: string | null; devices: { id: string; name: string; online: boolean; can: boolean; why?: string | null }[] }>('PUT', '/api/previews/auto', { device }),
   sendStatus: () => call<SendState>('GET', '/api/send/status'),
   /** folder: only that library folder; previews: then queue renders for edits whose preview is out of date (Refresh) */
   scan: (full = false, folder?: string, previews = false) => call<{ ok: boolean; busy?: boolean }>('POST', '/api/scan', { full, ...(folder ? { folder } : {}), ...(previews ? { previews } : {}) }),
