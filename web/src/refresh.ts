@@ -1,5 +1,5 @@
 // "Refresh": look on disk for ratings, labels, tags and edits changed outside LPL (darktable on a PC, another app)
-// and for new or gone photos, without waiting for the scan that runs by itself every few minutes. With a folder
+// (a rotation, a frame) and for new or gone photos, and has the previews of changed edits rendered again, without waiting for the scan that runs by itself every few minutes. With a folder
 // open only that folder (and its subfolders) is looked at, which takes seconds; otherwise the whole library.
 import { api } from './api'
 import { refreshSummary, type ScanResult } from './refreshtext.ts'
@@ -11,7 +11,7 @@ export async function refreshFromDisk(folder: string | undefined, toast: (m: str
   const f = (folder || '').replace(/^\/+|\/+$/g, '')
   // the server's own clock: wait for a scan that ends after the last one known now
   const before = (await api.status()).scan?.last_result?.ended || 0
-  const r = await api.scan(false, f || undefined) as { busy?: boolean }
+  const r = await api.scan(false, f || undefined, true) as { busy?: boolean }
   if (r?.busy) toast('A scan of the whole library is running: the photos refresh when it ends')
   const until = Date.now() + 10 * 60 * 1000
   let wait = 400

@@ -261,8 +261,52 @@ def start_scan(body: Dict[str, Any] = Body(default={})):
             raise HTTPException(400, str(e))
     if scanner.scan_busy():
         return {"ok": True, "busy": True}
-    threading.Thread(target=scanner.scan, kwargs={"full": bool(body.get("full")), "folder": folder}, daemon=True).start()
+    after = (lambda res: res.update(render=render_after_refresh(folder))) if body.get("previews") else None
+    threading.Thread(target=scanner.scan, kwargs={"full": bool(body.get("full")), "folder": folder, "after": after},
+                     daemon=True).start()
     return {"ok": True, "busy": False}
+
+
+REFRESH_RENDER_DAYS = 7
+REFRESH_RENDER_MAX = 200
+
+
+def render_after_refresh(folder: str) -> Dict[str, Any]:
+    """After Refresh: edits whose preview does not show them yet (a rotation, a frame, any darktable change found on
+    disk) get a render job, in that folder or the whole library; only edits of the last week (not an old backlog),
+    at most 200, none already waiting in a render job. On the NAS when it can render (no download), else on the first
+    PC that can. {"count", "where"}; count 0 when nothing was out of date or nobody can render ("where" says why)."""
+    from . import nasworker
+    c = db.conn()
+    sql = "SELECT id FROM photos WHERE missing=0 AND " + STALE_SQL + " AND xmp_mtime>?"
+    args: list = [time.time() - REFRESH_RENDER_DAYS * 86400]
+    if folder:
+        like = folder.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
+        sql += " AND (folder=? OR folder LIKE ? ESCAPE '\\')"
+        args += [folder, like]
+    ids = [r[0] for r in c.execute(sql + " ORDER BY xmp_mtime DESC LIMIT ?", args + [REFRESH_RENDER_MAX * 2])]
+    if not ids:
+        return {"count": 0, "where": None}
+    waiting = set()
+    for r in c.execute("SELECT payload FROM jobs WHERE kind='render' AND status IN ('queued','taken','stopping')"):
+        try:
+            waiting.update(json.loads(r[0] or "{}").get("ids") or [])
+        except ValueError:
+            pass
+    ids = [i for i in ids if i not in waiting][:REFRESH_RENDER_MAX]
+    if not ids:
+        return {"count": 0, "where": None, "waiting": True}
+    if not nasworker.unavailable_reason():
+        nasworker.create_job("render", ids, {"refresh": True})
+        return {"count": len(ids), "where": nasworker.NAS_NAME}
+    pcs = [a for a in _render_agents(c) if a["id"] != nasworker.NAS_ID]
+    if not pcs:
+        return {"count": 0, "where": None, "stale": len(ids), "why": _why_no_render(c)}
+    with db.write_lock:
+        db.conn().execute("INSERT INTO jobs(agent_id,kind,payload,created) VALUES(?,?,?,?)",
+                          (pcs[0]["id"], "render", json.dumps({"ids": ids}), time.time()))
+        db.conn().commit()
+    return {"count": len(ids), "where": pcs[0]["name"] or pcs[0]["id"]}
 
 
 # ---------------------------------------------------------------- photos

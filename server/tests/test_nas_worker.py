@@ -335,6 +335,18 @@ def test_auto_render_when_no_pc(nas):
         nasworker.worker.last_auto = 0
         nasworker.worker.auto_render()
         assert nasworker.worker.take() is None
+        # the PC never rendered it (an edit it did not sync itself): after the grace the NAS does
+        with db.write_lock:
+            db.conn().execute("UPDATE photos SET xmp_mtime=? WHERE id=?", (time.time() - nasworker.AUTO_RENDER_PC_GRACE - 60, ids[0]))
+            db.conn().commit()
+        nasworker.worker.last_auto = 0
+        nasworker.worker.auto_render()
+        job = nasworker.worker.take()
+        assert job and json.loads(job["payload"])["ids"] == ids
+        with db.write_lock:
+            db.conn().execute("UPDATE jobs SET status='stopped' WHERE id=?", (job["id"],))
+            db.conn().execute("UPDATE photos SET xmp_mtime=? WHERE id=?", (time.time() - 600, ids[0]))
+            db.conn().commit()
         with db.write_lock:
             db.conn().execute("DELETE FROM agents WHERE id='pc1'")
             db.conn().commit()

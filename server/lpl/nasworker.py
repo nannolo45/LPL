@@ -48,6 +48,10 @@ MAX_XMP_BYTES = 4 * 1024 * 1024
 RENDER_SIZE = int(os.environ.get("LPL_NAS_RENDER_SIZE", "1920"))
 AUTO_RENDER_DELAY = 120   # seconds after an XMP changed before the NAS renders it (the sender's preview may follow)
 AUTO_RENDER_BATCH = 200
+# "When no PC is online" with a PC online: the PC renders what it syncs itself (bridge, working set). An edit it never
+# saw (darktable on the PC writing straight to the NAS share, a rotation or style applied in lighttable) stays out of
+# date there; after this long the NAS renders it anyway.
+AUTO_RENDER_PC_GRACE = 900
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS nas_results (
@@ -622,13 +626,14 @@ class Worker:
             return
         from . import api
         c = db.conn()
+        delay = AUTO_RENDER_DELAY
         if s["auto_render"] == "no_pc" and any(a["id"] != NAS_ID for a in api._render_agents(c)):
-            return
+            delay = AUTO_RENDER_PC_GRACE
         if c.execute("SELECT 1 FROM jobs WHERE kind='render' AND status IN ('queued','taken','stopping') AND agent_id=?",
                      (NAS_ID,)).fetchone():
             return
         rows = c.execute("SELECT id FROM photos WHERE missing=0 AND " + api.STALE_SQL + " AND xmp_mtime>? AND xmp_mtime<? "
-                         "ORDER BY xmp_mtime DESC LIMIT ?", (s["auto_since"] or now, now - AUTO_RENDER_DELAY,
+                         "ORDER BY xmp_mtime DESC LIMIT ?", (s["auto_since"] or now, now - delay,
                                                             AUTO_RENDER_BATCH)).fetchall()
         ids = [r[0] for r in rows]
         if ids:

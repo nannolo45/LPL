@@ -84,3 +84,60 @@ def test_busy_scan_is_reported(client, two):
         assert scanner.scan(folder="refresh/a") is False
     finally:
         scanner._scan_lock.release()
+
+
+def edited_xmp(rating=0):
+    """A sidecar with a darktable history (a flip), as darktable writes after a rotation in lighttable."""
+    data = xmp.apply_meta(None, rating=rating).decode()
+    hist = ('<darktable:history><rdf:Seq><rdf:li darktable:num="0" darktable:operation="flip" darktable:enabled="1" '
+            'darktable:modversion="2" darktable:params="ffffffff" darktable:multi_priority="0"/></rdf:Seq></darktable:history>')
+    data = data.replace('xmp:Rating=', 'darktable:history_end="1" xmp:Rating=', 1)
+    return data.replace("</rdf:Description>", hist + "</rdf:Description>").encode()
+
+
+def test_refresh_queues_render_of_changed_edit_on_a_pc(client, two):
+    dirs, (a, b) = two
+    with db.write_lock:
+        db.conn().execute("DELETE FROM jobs")
+        db.conn().commit()
+    client.post("/api/agents/heartbeat", json={"id": "pc-refresh", "name": "Desktop", "os": "linux", "state": {}, "caps": ["render"]})
+    try:
+        p = dirs[0] / "P.jpg.xmp"
+        p.write_bytes(edited_xmp())
+        t = time.time() + 5
+        import os
+        os.utime(p, (t, t))
+        bump(dirs[1] / "P.jpg.xmp", 2)  # another folder: not rendered
+        r = client.post("/api/scan", json={"folder": "refresh/a", "previews": True}).json()
+        assert not r["busy"]
+        res = None
+        for _ in range(200):
+            sc = client.get("/api/status").json()["scan"]
+            if sc["state"] != "scanning" and (sc.get("last_result") or {}).get("render") is not None:
+                res = sc["last_result"]
+                break
+            time.sleep(0.05)
+        assert res and res["render"] == {"count": 1, "where": "Desktop"}
+        jobs = client.get("/api/jobs").json()["jobs"]
+        assert [(j["agent_id"], j["kind"], j["payload"]["ids"]) for j in jobs] == [("pc-refresh", "render", [a])]
+        # asked again while that job waits: not queued twice
+        assert scanner.scan(folder="refresh/a", after=lambda res: res.update(render=__import__("lpl.api").api.render_after_refresh("refresh/a")))
+        assert client.get("/api/status").json()["scan"]["last_result"]["render"]["count"] == 0
+    finally:
+        with db.write_lock:
+            db.conn().execute("DELETE FROM agents WHERE id='pc-refresh'")
+            db.conn().execute("DELETE FROM jobs")
+            db.conn().commit()
+
+
+def test_refresh_without_any_renderer_says_so(client, two):
+    dirs, (a, b) = two
+    p = dirs[0] / "P.jpg.xmp"
+    p.write_bytes(edited_xmp())
+    t = time.time() + 5
+    import os
+    os.utime(p, (t, t))
+    from lpl import api
+    scanner.scan(folder="refresh/a", after=lambda res: res.update(render=api.render_after_refresh("refresh/a")))
+    rn = scanner.status["last_result"]["render"]
+    assert rn["count"] == 0 and rn["stale"] == 1 and "No PC" in rn["why"]
