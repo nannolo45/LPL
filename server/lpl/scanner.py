@@ -205,12 +205,21 @@ def index_paths(paths) -> dict:
     return {r["relpath"]: r["id"] for r in rows}
 
 
-def scan(full: bool = False) -> None:
+def scan_busy() -> bool:
+    return _scan_lock.locked()
+
+
+def scan(full: bool = False, folder: str = "") -> bool:
+    """Look for new, changed and gone photos and for changed XMP files (ratings, labels, tags, edits).
+    folder: a library folder (relpath, with its subfolders) to look at alone: seconds instead of a walk of the
+    whole library, for "Refresh" in the web app. False when another scan was already running (nothing done)."""
+    folder = (folder or "").strip("/")
+    base = abs_of(folder) if folder else None  # ValueError for a folder outside the library: before the lock
     if not _scan_lock.acquire(blocking=False):
-        return
+        return False
     try:
         t_scan = time.time()
-        status.update(state="scanning", phase="listing files", done=0, total=0, error="", started=t_scan)
+        status.update(state="scanning", phase="listing files", done=0, total=0, error="", started=t_scan, scope=folder)
         rts = roots()
         if not rts:
             status.update(state="idle", phase="", error="No folders yet: add one under 'Send to NAS' → Library folders.")
@@ -227,6 +236,10 @@ def scan(full: bool = False) -> None:
         xmp_changed = []  # (id, xmp dict)
         skip = _excluded_abs()
         def walk_all():
+            if base is not None:
+                if base.is_dir() and str(base) not in skip:
+                    yield from _walk(base, skip, side)
+                return
             for _, r in rts:
                 if r.is_dir():
                     yield from _walk(r, skip, side)
@@ -274,20 +287,28 @@ def scan(full: bool = False) -> None:
             log.exception("version scan failed")
             nv = 0
         # photos in a folder that is currently unplugged (e.g. external drive) are kept as they are
-        missing = [r["id"] for rel, r in known.items() if rel not in seen and not r["missing"] and not (offline and rel.startswith(offline))]
+        inside = (lambda rel: rel.startswith(folder + "/") and str(base) not in skip) if folder else (lambda rel: True)
+        missing = [r["id"] for rel, r in known.items() if rel not in seen and not r["missing"] and inside(rel)
+                   and not (offline and rel.startswith(offline))]
         if missing:
             with db.write_lock:
                 db.conn().executemany("UPDATE photos SET missing=1 WHERE id=?", [(m,) for m in missing])
                 db.conn().commit()
-        status.update(state="idle", phase="", last_scan=time.time(), last_seconds=round(time.time() - t_scan, 1))
-        log.info("scan done in %.0f s: %d new/changed, %d xmp changed, %d versions, %d missing", time.time() - t_scan,
-                 len(changed), len(xmp_changed), nv, len(missing))
+        secs = round(time.time() - t_scan, 1)
+        status.update(state="idle", phase="", last_result={
+            "folder": folder, "ended": time.time(), "seconds": secs, "photos": len(seen),
+            "new_or_changed": len(changed), "xmp_changed": len(xmp_changed), "versions": nv, "missing": len(missing)})
+        if not folder:  # last_scan / last_seconds: the whole library (shown in Settings and the status log)
+            status.update(last_scan=time.time(), last_seconds=secs)
+        log.info("scan%s done in %.1f s: %d new/changed, %d xmp changed, %d versions, %d missing",
+                 " of %s" % folder if folder else "", secs, len(changed), len(xmp_changed), nv, len(missing))
     except Exception as e:  # pragma: no cover
         log.exception("scan failed")
         status.update(state="error", error=str(e))
     finally:
         _scan_lock.release()
         queue_previews()
+    return True
 
 
 def _do_preview(pid: int, rel: str, ext: str, orient: int) -> None:

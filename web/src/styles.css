@@ -1301,3 +1301,9 @@ body.phone-ui {
 .dfv-split.on .dfv-stage { min-height: 0; }
 .dfv-split.on .psplit { background: #1f1f23; border-bottom: 0; border-radius: 16px 16px 0 0; }
 .dfv-split.on .dfv-sheet { flex: 1 1 0; min-height: 0; max-height: none; border-radius: 0; padding-top: 4px; }
+
+/* Refresh (top bar): turns while the scan runs */
+.refresh-btn { align-self: center; padding: 6px 9px; }
+.refresh-btn svg { vertical-align: -3px; }
+.refresh-btn.spinning svg { animation: lpl-spin 0.9s linear infinite; }
+@keyframes lpl-spin { to { transform: rotate(360deg); } }
