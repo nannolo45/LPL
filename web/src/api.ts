@@ -242,6 +242,8 @@ export const api = {
   sendNasFolders: (year: string) => call<{ folders: string[]; suggested_parent: string }>('GET', '/api/send/nas-folders?year=' + year),
   sendPlan: (body: SendRequest) => call<{ count: number; bytes: number; already_sent: number; folders: { path: string; count: number }[] }>('POST', '/api/send/plan', body),
   sendStart: (body: SendRequest) => call<{ total: number; folders: string[] }>('POST', '/api/send/start', body),
+  notices: () => call<{ items: import('./notices').Notice[]; server_time: number; cleared: number }>('GET', '/api/notices'),
+  noticesClear: () => call('POST', '/api/notices/clear', {}),
   autoRender: () => call<{ device: string | null; devices: { id: string; name: string; online: boolean; can: boolean; why?: string | null }[] }>('GET', '/api/previews/auto'),
   setAutoRender: (device: string | null) => call<{ device: string | null; devices: { id: string; name: string; online: boolean; can: boolean; why?: string | null }[] }>('PUT', '/api/previews/auto', { device }),
   sendStatus: () => call<SendState>('GET', '/api/send/status'),
