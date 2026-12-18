@@ -32,6 +32,7 @@ import { NewSeriesSheet } from './NewSeries'
 import { RenderDialog, RenderProgress } from './RenderProgress'
 import { NasDialog } from './NasDialog'
 import { downloadFull, downloadLabel, downloadPhotos, nasCanExport } from '../download'
+import { refreshFromDisk } from '../refresh'
 
 type Tab = 'lib' | 'folders' | 'series'  // (same as PhoneTab; the Devices page is not a tab: `devices` below)
 
@@ -184,9 +185,11 @@ export function MobileApp() {
   }
   const tabsBtn = lay.tabsWhere === 'header' && <button className="btn big" style={{ minWidth: 44, fontWeight: 600 }} aria-label={`Tabs: ${s.tabs.length} open`} title="Tabs" onClick={() => setTabsOpen(true)}>{s.tabs.length}</button>
   const devBtn = !s.isLocal && <DevicesIconPhone pressed={devices} onOpen={() => (devices ? closeDevices() : setDevices(true))} />
+  // new ratings, labels and edits made outside LPL (darktable on the PC): the open folder only, or the whole library
+  const refresh = () => { s.toast('Refreshing…'); refreshFromDisk(s.filters.folder || '', s.toast, s.reload).catch(e => s.toast(String(e.message || e))) }
   const moreBtn = <button className="iconbtn" aria-label="More options" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(true)}>{IC.more}</button>
   const menuItems: ([string, () => void] | null)[] = onLib
-    ? [['Select…', () => setSelecting(true)], ['Open in new tab', openNewTab], s.isLocal ? null : ['Devices', () => setDevices(true)],
+    ? [['Select…', () => setSelecting(true)], [s.filters.folder ? 'Refresh this folder from disk' : 'Refresh from disk', refresh], ['Open in new tab', openNewTab], s.isLocal ? null : ['Devices', () => setDevices(true)],
        ['Settings › Layout & views', () => setSettings('layout')], [`Make this the default for ${PAGE_NAME[lpg]}`, makeDefault]]
     : [['Open in new tab', openNewTab], s.isLocal || devices ? null : ['Devices', () => setDevices(true)],
        ['Settings', () => setSettings(board != null ? 'board' : devices ? 'devices' : tab === 'folders' ? 'layout-folders' : 'layout')]]

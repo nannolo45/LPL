@@ -250,9 +250,19 @@ def diag():
 
 @app.post("/api/scan")
 def start_scan(body: Dict[str, Any] = Body(default={})):
+    """Start a scan. folder (optional): only that library folder and its subfolders, which takes seconds. busy: a
+    scan was already running, so this one did not start; that scan's end (status.scan.last_result) is the answer."""
     import threading
-    threading.Thread(target=scanner.scan, kwargs={"full": bool(body.get("full"))}, daemon=True).start()
-    return {"ok": True}
+    folder = str(body.get("folder") or "").strip("/")
+    if folder:
+        try:
+            scanner.abs_of(folder)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    if scanner.scan_busy():
+        return {"ok": True, "busy": True}
+    threading.Thread(target=scanner.scan, kwargs={"full": bool(body.get("full")), "folder": folder}, daemon=True).start()
+    return {"ok": True, "busy": False}
 
 
 # ---------------------------------------------------------------- photos

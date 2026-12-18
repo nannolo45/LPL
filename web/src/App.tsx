@@ -18,6 +18,7 @@ import { takeDeepLink } from './devices'
 import { DevicePicker } from './components/DevicePicker'
 import { DevicesIndicator, openDevices } from './components/DevicesIndicator'
 import { FindBox } from './components/FindBox'
+import { RefreshButton } from './components/RefreshButton'
 import { RenderDialog, RenderProgress } from './components/RenderProgress'
 import { NasDialog } from './components/NasDialog'
 
@@ -47,6 +48,7 @@ function TopBar() {
           <input aria-label="Search" placeholder="Search filename, folder, tag, lens, camera…" value={s.filters.q || ''} onChange={e => s.patchFilters({ q: e.target.value })} />
           {s.filters.q && <button className="btn ghost tiny" aria-label="Clear search" onClick={() => s.patchFilters({ q: '' })}>×</button>}
         </label>}
+        {s.view !== 'board' && s.view !== 'work' && s.view !== 'send' && <RefreshButton />}
       </div>
     </>
   )

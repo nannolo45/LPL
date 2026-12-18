@@ -243,7 +243,7 @@ export const api = {
   sendPlan: (body: SendRequest) => call<{ count: number; bytes: number; already_sent: number; folders: { path: string; count: number }[] }>('POST', '/api/send/plan', body),
   sendStart: (body: SendRequest) => call<{ total: number; folders: string[] }>('POST', '/api/send/start', body),
   sendStatus: () => call<SendState>('GET', '/api/send/status'),
-  scan: (full = false) => call('POST', '/api/scan', { full }),
+  scan: (full = false, folder?: string) => call<{ ok: boolean; busy?: boolean }>('POST', '/api/scan', folder ? { full, folder } : { full }),
   query: (sort: SortLevel[], filters: Filters, offset: number, limit: number, seed: number) =>
     call<{ total: number; offset: number; items: Photo[] }>('POST', '/api/photos/query', { sort, filters, offset, limit, seed }),
   ids: (sort: SortLevel[], filters: Filters, seed: number) => call<{ ids: number[] }>('POST', '/api/photos/ids', { sort, filters, seed }),
