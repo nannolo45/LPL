@@ -205,6 +205,50 @@ def index_paths(paths) -> dict:
     return {r["relpath"]: r["id"] for r in rows}
 
 
+# Folders looked at every minute (a quick scan of that folder alone): the ones open in the web app, and the ones where
+# an XMP just changed (darktable is working there). {relpath: until}
+_hot: dict = {}
+HOT_OPEN = 600           # a folder open in the web app: for 10 minutes after the last look at it
+HOT_AFTER_CHANGE = 1800  # a folder where an edit changed: for 30 minutes
+HOT_EVERY = 60
+
+
+def touch(folder: str, seconds: int = HOT_OPEN) -> None:
+    folder = (folder or "").strip("/")
+    if not folder:
+        return
+    _hot[folder] = max(_hot.get(folder, 0), time.time() + seconds)
+
+
+def hot_folders(now: Optional[float] = None) -> list:
+    """The hot folders, without one inside another hot one (its scan covers it)."""
+    now = now or time.time()
+    for f in [f for f, t in _hot.items() if t < now]:
+        _hot.pop(f, None)
+    fs = sorted(_hot)
+    return [f for f in fs if not any(f.startswith(o + "/") for o in fs if o != f)]
+
+
+def _rels_of(xmp_changed, known) -> list:
+    by_id = {r["id"]: rel for rel, r in known.items()}
+    return [by_id[pid] for pid, _x in xmp_changed if pid in by_id]
+
+
+def _note_found(folder: str, nx: int, nc: int, full: bool) -> None:
+    from . import notices
+    bits = []
+    if nx:
+        bits.append("%d photo%s with new ratings or edits" % (nx, "" if nx == 1 else "s"))
+    if nc and not full:
+        bits.append("%d new or changed photo%s" % (nc, "" if nc == 1 else "s"))
+    if not bits:
+        return
+    try:
+        notices.add("scan", "Found %s in %s" % (" and ".join(bits), folder or "the library"), data={"folder": folder})
+    except Exception:  # pragma: no cover
+        log.exception("notice")
+
+
 def scan_busy() -> bool:
     return _scan_lock.locked()
 
@@ -305,6 +349,11 @@ def scan(full: bool = False, folder: str = "", after=None) -> bool:
                 log.exception("after scan")
         result["ended"] = time.time()
         status.update(state="idle", phase="", last_result=result)
+        if xmp_changed or changed:
+            _note_found(folder, len(xmp_changed), len(changed), full)
+            # a folder where darktable is writing: looked at every minute for a while
+            for rel in {path_rel.rsplit("/", 1)[0] if "/" in path_rel else "" for path_rel in _rels_of(xmp_changed, known)}:
+                touch(rel, HOT_AFTER_CHANGE)
         if not folder:  # last_scan / last_seconds: the whole library (shown in Settings and the status log)
             status.update(last_scan=time.time(), last_seconds=secs)
         log.info("scan%s done in %.1f s: %d new/changed, %d xmp changed, %d versions, %d missing",
@@ -470,3 +519,13 @@ def start_background() -> None:
             time.sleep(config.scan_interval)
             scan()
     threading.Thread(target=loop, name="scanner", daemon=True).start()
+
+    def hot_loop():
+        while True:
+            time.sleep(HOT_EVERY)
+            for f in hot_folders():
+                try:
+                    scan(folder=f)
+                except Exception:  # noqa: BLE001 (a folder that went away, an unplugged drive)
+                    _hot.pop(f, None)
+    threading.Thread(target=hot_loop, name="scanner-hot", daemon=True).start()

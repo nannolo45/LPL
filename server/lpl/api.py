@@ -297,7 +297,11 @@ def render_after_refresh(folder: str) -> Dict[str, Any]:
         return {"count": len(ids), "where": nasworker.NAS_NAME}
     pcs = [a for a in _render_agents(c) if a["id"] != nasworker.NAS_ID]
     if not pcs:
-        return {"count": 0, "where": None, "stale": len(ids), "why": _why_no_render(c)}
+        from . import notices
+        why = _why_no_render(c)
+        notices.add("render", "%d edit%s can't get a new preview yet: %s" % (len(ids), "" if len(ids) == 1 else "s", why),
+                    level="warn")
+        return {"count": 0, "where": None, "stale": len(ids), "why": why}
     with db.write_lock:
         db.conn().execute("INSERT INTO jobs(agent_id,kind,payload,created) VALUES(?,?,?,?)",
                           (pcs[0]["id"], "render", json.dumps({"ids": ids}), time.time()))
@@ -309,6 +313,8 @@ def render_after_refresh(folder: str) -> Dict[str, Any]:
 @app.post("/api/photos/query")
 def photos_query(body: Dict[str, Any] = Body(...)):
     filters = body.get("filters") or {}
+    if isinstance(filters.get("folder"), str):
+        scanner.touch(filters["folder"])  # open in the web app: new ratings and edits there are read every minute
     where, args, join = query.build_where(filters)
     order = query.build_order(body.get("sort") or [], body.get("seed") or 1, bool(filters.get("series") or filters.get("series_folder")))
     limit = max(1, min(int(body.get("limit") or 200), 2000))
@@ -1174,6 +1180,8 @@ from . import download  # noqa: E402  photo downloads, one or a zip (8 Dec 2026)
 app.include_router(download.router)
 from . import autorender  # noqa: E402
 app.include_router(autorender.router)
+from . import notices  # noqa: E402
+app.include_router(notices.router)
 
 
 def list_agents() -> List[dict]:

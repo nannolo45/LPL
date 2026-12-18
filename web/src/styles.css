@@ -1307,3 +1307,17 @@ body.phone-ui {
 .refresh-btn svg { vertical-align: -3px; }
 .refresh-btn.spinning svg { animation: lpl-spin 0.9s linear infinite; }
 @keyframes lpl-spin { to { transform: rotate(360deg); } }
+
+/* the bell: notification center (components/NoticeBell.tsx) */
+.bell { position: relative; }
+.bell svg { vertical-align: -4px; }
+.bell-busy { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: lpl-pulse 1.4s ease-in-out infinite; }
+.bell-n { position: absolute; top: -2px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #e5484d; color: #fff; font-size: 10px; line-height: 16px; font-weight: 600; text-align: center; }
+@keyframes lpl-pulse { 50% { opacity: .35; } }
+.bell-backdrop { background: transparent; }
+.phone-ui .bell-backdrop { background: rgba(0,0,0,.55); }
+.bellpanel { position: fixed; top: 56px; right: 16px; z-index: 31; width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 80px); overflow: auto; background: #222226; border: 1px solid var(--line2); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+.notice { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,.04); border-left: 3px solid transparent; }
+.notice.fresh { background: rgba(255,255,255,.08); }
+.notice.warn { border-left-color: #e0a040; }
+.notice.error { border-left-color: #e5484d; }

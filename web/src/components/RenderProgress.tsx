@@ -12,6 +12,7 @@ import { Bar } from './DevicesBits'
 import { pace } from '../renderpace'
 import { useBackLayer } from '../back'
 import { canRetry, nasApi, nasFraction, nasLine } from '../nas'
+import { awayJobs, barNever, NOTICES_CHANGED, onBar, putAway } from '../notices'
 
 type Toast = (m: string) => void
 const ASK = 'lpl-render-ask'
@@ -117,6 +118,8 @@ export function RenderProgress() {
   const s = useStore()
   const [jobs, setJobs] = useState<RenderJob[]>([])
   const [open, setOpen] = useState<number | null>(null)  // the job whose failures are listed
+  const [, setPref] = useState(0)  // put away / brought back (the bell)
+  useEffect(() => { const h = () => setPref(x => x + 1); window.addEventListener(NOTICES_CHANGED, h); return () => window.removeEventListener(NOTICES_CHANGED, h) }, [])
   useEffect(() => {
     let alive = true
     const load = () => api.previewsJobs().then(r => { if (alive) setJobs(r.jobs) }).catch(() => {})
@@ -134,11 +137,13 @@ export function RenderProgress() {
     const t = window.setTimeout(() => { s.reload(); bumpSeries() }, 800)
     return () => window.clearTimeout(t)
   }, [done])
-  if (!jobs.length) return null
+  const away = awayJobs(), never = barNever()
+  const shown = jobs.filter(j => onBar(j.id, away, never))
+  if (!shown.length) return null
   const act = (p: Promise<unknown>, msg?: string) => p.then(() => { if (msg) s.toast(msg); window.dispatchEvent(new Event(REFRESH)) }).catch(e => s.toast(e.message))
   return (
     <div className={'renderbar' + (s.isMobile ? ' phone' : '')} role="status">
-      {jobs.map(j => {
+      {shown.map((j, ji) => {
         const p = j.progress
         const n = p ? p.done + p.failed : 0
         const active = j.status === 'queued' || j.status === 'taken' || j.status === 'stopping'
@@ -167,6 +172,8 @@ export function RenderProgress() {
               {active && j.status !== 'stopping' && (
                 <button className="btn tiny" onClick={() => act(api.previewsStop(j.id), j.online && j.status === 'taken' ? 'Stopping after the photos in hand…' : undefined)}>Stop</button>
               )}
+              {ji === 0 && <button className="btn tiny ghost" title="Put the bar away: it stays in the notifications (the bell)" aria-label="Put the progress bar away into the notifications"
+                onClick={() => { putAway(shown.map(x => x.id)); s.toast('Put away: the bell at the top shows how far it is') }}>⌄ Hide</button>}
               <button className="btn tiny ghost" title={active ? 'Stop and clear' : 'Clear'} aria-label={active ? 'Stop and clear' : 'Clear'} onClick={() => act(api.previewsClear(j.id))}>×</button>
             </div>
             {p?.lacking?.length ? (

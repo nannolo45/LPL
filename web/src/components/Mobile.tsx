@@ -33,6 +33,7 @@ import { RenderDialog, RenderProgress } from './RenderProgress'
 import { NasDialog } from './NasDialog'
 import { downloadFull, downloadLabel, downloadPhotos, nasCanExport } from '../download'
 import { refreshFromDisk } from '../refresh'
+import { NoticeBell } from './NoticeBell'
 
 type Tab = 'lib' | 'folders' | 'series'  // (same as PhoneTab; the Devices page is not a tab: `devices` below)
 
@@ -187,6 +188,7 @@ export function MobileApp() {
   const devBtn = !s.isLocal && <DevicesIconPhone pressed={devices} onOpen={() => (devices ? closeDevices() : setDevices(true))} />
   // new ratings, labels and edits made outside LPL (darktable on the PC): the open folder only, or the whole library
   const refresh = () => { s.toast('Refreshing…'); refreshFromDisk(s.filters.folder || '', s.toast, s.reload).catch(e => s.toast(String(e.message || e))) }
+  const bell = <NoticeBell phone />
   const moreBtn = <button className="iconbtn" aria-label="More options" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(true)}>{IC.more}</button>
   const menuItems: ([string, () => void] | null)[] = onLib
     ? [['Select…', () => setSelecting(true)], [s.filters.folder ? 'Refresh this folder from disk' : 'Refresh from disk', refresh], ['Open in new tab', openNewTab], s.isLocal ? null : ['Devices', () => setDevices(true)],
@@ -213,11 +215,11 @@ export function MobileApp() {
     : { title: page, sub: withTab(sub) }
   const libSub = <><span className="ellipsis">{fmtCount(s.total)} photos · {scope}</span>{!cameFrom && scope !== 'all folders' && <button className="subx" aria-label="Show all folders" onClick={clearScope}>×</button>}</>
   let header: React.ReactNode
-  if (devices)  header = <MHeader {...H('Devices', null)} onBack={closeDevices} large={lay.header === 'large'} right={<>{tabsBtn}{moreBtn}</>} />
+  if (devices)  header = <MHeader {...H('Devices', null)} onBack={closeDevices} large={lay.header === 'large'} right={<>{bell}{tabsBtn}{moreBtn}</>} />
   else if (photo != null) header = null  // the photo page has its own header
   else if (board != null) {
     const title = targetName(targetOf(board), s.series, s.seriesFolders) || 'Series'
-    header = <MHeader title={title} onBack={() => { setBoard(null); s.setView('grid') }} backLabel="Back to all series" right={<>{devBtn}{tabsBtn}{moreBtn}</>}
+    header = <MHeader title={title} onBack={() => { setBoard(null); s.setView('grid') }} backLabel="Back to all series" right={<>{bell}{devBtn}{tabsBtn}{moreBtn}</>}
       titleNode={<button className="mtitle" aria-label={`${title}. Open the series tree to switch folder or series`} onClick={() => setTree(true)}>
         {board < 0 && <span style={{ color: 'var(--accent)', display: 'inline-flex', flex: '0 0 auto' }}><FolderIcon size={20} /></span>}
         <span className="display">{title}</span>
@@ -225,11 +227,11 @@ export function MobileApp() {
       </button>} />
   } else if (tab === 'lib') header = <MHeader {...H('Library', libSub)} large={lay.header === 'large'} onBack={cameFrom ? () => goTab(cameFrom) : undefined} backLabel={cameFrom === 'folders' ? 'Back to Folders' : 'Back to Series'}
    
-    right={<><button className={'iconbtn' + (search ? ' on' : '')} aria-label="Search" aria-expanded={search} onClick={() => { if (search && !s.filters.q) setSearch(false); else setSearch(true) }}>{IC.search}</button>{devBtn}{tabsBtn}{moreBtn}</>} />
+    right={<><button className={'iconbtn' + (search ? ' on' : '')} aria-label="Search" aria-expanded={search} onClick={() => { if (search && !s.filters.q) setSearch(false); else setSearch(true) }}>{IC.search}</button>{bell}{devBtn}{tabsBtn}{moreBtn}</>} />
   else if (tab === 'folders') header = <MHeader {...H('Folders', <span className="ellipsis">folders on disk</span>)} large={lay.header === 'large'}
-    right={<><button className={'iconbtn' + (fSearch ? ' on' : '')} aria-label="Search folders" aria-expanded={fSearch} onClick={() => { if (fSearch) setFFind(''); setFSearch(!fSearch) }}>{IC.search}</button>{devBtn}{tabsBtn}{moreBtn}</>} />
+    right={<><button className={'iconbtn' + (fSearch ? ' on' : '')} aria-label="Search folders" aria-expanded={fSearch} onClick={() => { if (fSearch) setFFind(''); setFSearch(!fSearch) }}>{IC.search}</button>{bell}{devBtn}{tabsBtn}{moreBtn}</>} />
   else header = <MHeader {...H('Series', <span className="ellipsis">{`${s.series.length} series${s.seriesFolders.length ? ` · ${s.seriesFolders.length} folders` : ''}`}</span>)} large={lay.header === 'large'}
-    right={<><button className="iconbtn" aria-label="New series" onClick={() => setNewSeries(true)}>{IC.plus}</button>{devBtn}{tabsBtn}{moreBtn}</>} />
+    right={<><button className="iconbtn" aria-label="New series" onClick={() => setNewSeries(true)}>{IC.plus}</button>{bell}{devBtn}{tabsBtn}{moreBtn}</>} />
   const barItems: [string, string, boolean, () => void][] = [
     ['lib', 'Library', !devices && board == null && tab === 'lib', () => goTab('lib')],
     ['folders', 'Folders', !devices && board == null && tab === 'folders', () => goTab('folders')],
