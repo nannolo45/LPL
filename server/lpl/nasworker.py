@@ -635,7 +635,9 @@ class Worker:
         rows = c.execute("SELECT id FROM photos WHERE missing=0 AND " + api.STALE_SQL + " AND xmp_mtime>? AND xmp_mtime<? "
                          "ORDER BY xmp_mtime DESC LIMIT ?", (s["auto_since"] or now, now - delay,
                                                             AUTO_RENDER_BATCH)).fetchall()
-        ids = [r[0] for r in rows]
+        from . import autorender
+        waiting = autorender.open_render_ids(c)  # e.g. sent to the PC chosen to render new edits
+        ids = [r[0] for r in rows if r[0] not in waiting]
         if ids:
             create_job("render", ids, {"auto": True})
             log.info("NAS: rendering %d previews after their sync", len(ids))

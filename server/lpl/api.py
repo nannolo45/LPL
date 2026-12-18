@@ -287,12 +287,8 @@ def render_after_refresh(folder: str) -> Dict[str, Any]:
     ids = [r[0] for r in c.execute(sql + " ORDER BY xmp_mtime DESC LIMIT ?", args + [REFRESH_RENDER_MAX * 2])]
     if not ids:
         return {"count": 0, "where": None}
-    waiting = set()
-    for r in c.execute("SELECT payload FROM jobs WHERE kind='render' AND status IN ('queued','taken','stopping')"):
-        try:
-            waiting.update(json.loads(r[0] or "{}").get("ids") or [])
-        except ValueError:
-            pass
+    from . import autorender
+    waiting = autorender.open_render_ids(c)
     ids = [i for i in ids if i not in waiting][:REFRESH_RENDER_MAX]
     if not ids:
         return {"count": 0, "where": None, "waiting": True}
@@ -1176,6 +1172,8 @@ from . import nasworker  # noqa: E402  the NAS as a worker: darktable's engine i
 app.include_router(nasworker.router)
 from . import download  # noqa: E402  photo downloads, one or a zip (8 Dec 2026)
 app.include_router(download.router)
+from . import autorender  # noqa: E402
+app.include_router(autorender.router)
 
 
 def list_agents() -> List[dict]:
