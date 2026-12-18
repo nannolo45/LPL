@@ -209,10 +209,11 @@ def scan_busy() -> bool:
     return _scan_lock.locked()
 
 
-def scan(full: bool = False, folder: str = "") -> bool:
+def scan(full: bool = False, folder: str = "", after=None) -> bool:
     """Look for new, changed and gone photos and for changed XMP files (ratings, labels, tags, edits).
     folder: a library folder (relpath, with its subfolders) to look at alone: seconds instead of a walk of the
-    whole library, for "Refresh" in the web app. False when another scan was already running (nothing done)."""
+    whole library, for "Refresh" in the web app. after(result): called with the result before the scan says it is idle
+    (Refresh queues preview renders there). False when another scan was already running (nothing done)."""
     folder = (folder or "").strip("/")
     base = abs_of(folder) if folder else None  # ValueError for a folder outside the library: before the lock
     if not _scan_lock.acquire(blocking=False):
@@ -295,9 +296,15 @@ def scan(full: bool = False, folder: str = "") -> bool:
                 db.conn().executemany("UPDATE photos SET missing=1 WHERE id=?", [(m,) for m in missing])
                 db.conn().commit()
         secs = round(time.time() - t_scan, 1)
-        status.update(state="idle", phase="", last_result={
-            "folder": folder, "ended": time.time(), "seconds": secs, "photos": len(seen),
-            "new_or_changed": len(changed), "xmp_changed": len(xmp_changed), "versions": nv, "missing": len(missing)})
+        result = {"folder": folder, "seconds": secs, "photos": len(seen), "new_or_changed": len(changed),
+                  "xmp_changed": len(xmp_changed), "versions": nv, "missing": len(missing)}
+        if after is not None:
+            try:
+                after(result)
+            except Exception:  # pragma: no cover
+                log.exception("after scan")
+        result["ended"] = time.time()
+        status.update(state="idle", phase="", last_result=result)
         if not folder:  # last_scan / last_seconds: the whole library (shown in Settings and the status log)
             status.update(last_scan=time.time(), last_seconds=secs)
         log.info("scan%s done in %.1f s: %d new/changed, %d xmp changed, %d versions, %d missing",

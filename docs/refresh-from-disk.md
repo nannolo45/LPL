@@ -14,3 +14,17 @@ after the next automatic scan (`SCAN_INTERVAL`, 15 minutes by default). Refresh 
   `last_scan` / `last_seconds` (those stay the whole library's).
 - Code: `server/lpl/scanner.py` `scan(folder=)`, `web/src/refresh.ts`, `refreshtext.ts`,
   `components/RefreshButton.tsx`. Tests: `server/tests/test_folder_rescan.py`, `web/tests/refresh.test.ts`.
+
+## Rotations and frames made in darktable (18 Dec 2026, later)
+
+A rotation or a frame changes the picture, so the preview has to be rendered again with darktable. That happened
+only for edits a PC synced itself (bridge on leaving darkroom, working set), or on the NAS when no PC was online.
+An edit darktable wrote straight to the NAS share (a rotation in lighttable, a style or pasted history with a
+frame) stayed on the old preview while a PC was online.
+
+- Refresh now also queues a render for the edits whose preview is out of date (`POST /api/scan {"previews": true}`):
+  in the open folder or the whole library, edits of the last 7 days, at most 200, none already waiting in a render
+  job; on the NAS when its worker can render, else on the first PC that can. The toast says "updating N previews on
+  NAS" (or that nobody can render now). `last_result.render = {count, where, stale?, why?, waiting?}`.
+- NAS setting "Previews after a sync: When no PC is online": with a PC online, an edit still out of date 15 minutes
+  after its XMP changed (`AUTO_RENDER_PC_GRACE`) is rendered on the NAS anyway.
