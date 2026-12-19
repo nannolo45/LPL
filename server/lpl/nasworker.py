@@ -982,6 +982,10 @@ class Worker:
             out.unlink()
             self._result(jid, pid, prog, True, seconds=e.get("seconds"))
             return
+        if kind == "export" and (payload.get("options") or {}).get("for_compare"):
+            # a picture for "same result on every device" (sameness.py): not one of the photo's exports
+            self._result(jid, pid, prog, True, out_path=str(out), seconds=e.get("seconds"))
+            return
         if kind == "export":
             from . import exports
             with db.write_lock:

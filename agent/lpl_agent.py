@@ -38,7 +38,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from queue import Empty, Queue
 
-VERSION = "0.3.1"  # 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
+VERSION = "0.3.2"  # 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
 # What this agent can do beyond the first protocol, announced in every heartbeat (docs/devices-stop-estimate.md):
 # batch = reports how far each edit job is; cancel = stops a job or leaves out photos when the heartbeat answer
 # says so; open = honours "open": false in an edit job (copy the photos, do not open darktable);
@@ -46,7 +46,7 @@ VERSION = "0.3.1"  # 0.3.1 (19 Dec 2026): shared styles: one failed upload no lo
 # shared = darktable styles, presets and module layouts are shared through LPL (R11; left out when the agent's
 # darktable/module-names.json is missing).
 # luts = darktable's LUT folder (lut 3D files) is carried through LPL (R19, docs/luts-r19.md).
-CAPS = ["batch", "cancel", "open", "versions", "shared", "luts"]
+CAPS = ["batch", "cancel", "open", "versions", "shared", "luts", "send-conf"]
 CHUNK = 256 * 1024  # most bytes taken from a download at once; a Stop is noticed between two of them
 IS_WIN = os.name == "nt"
 NO_WINDOW = 0x08000000 if IS_WIN else 0  # CREATE_NO_WINDOW
@@ -416,6 +416,110 @@ def darktable_version(cfg: dict):
 
 
 _DT_VERSION = {}
+RENDER_CONF_DIRS = ("color", "watermarks")  # folders of darktable's config folder that change a rendering
+
+
+# ------------------------------------------------------------------ what decides a rendering (19 Dec 2026)
+# Tom wants the NAS, the PCs and the phone to render an edit 1:1. Besides darktable's own version, a rendering depends
+# on files outside the edit: LUTs, colour profiles (ICC), watermarks and the lens database. The agent reports them
+# with the heartbeat (state.fingerprint); LPL lays them side by side with the NAS's (server/lpl/sameness.py).
+FINGERPRINT_EVERY = 600
+
+
+def file_digest(folder: Path, exts=None, content=True, limit=2000) -> dict:
+    """{count, digest, files: {relpath: sha256 (content) or size}} of the files under folder. digest: one sha256 over
+    the sorted list, so two devices compare with one string. Missing folder: count 0."""
+    files = {}
+    if folder and folder.is_dir():
+        for root, dirs, names in os.walk(folder):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            for n in sorted(names):
+                if n.startswith(".") or (exts and not n.lower().endswith(exts)):
+                    continue
+                f = Path(root) / n
+                try:
+                    if content:
+                        h = hashlib.sha256()
+                        with open(f, "rb") as fh:
+                            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                                h.update(chunk)
+                        files[f.relative_to(folder).as_posix()] = h.hexdigest()
+                    else:
+                        files[f.relative_to(folder).as_posix()] = str(f.stat().st_size)
+                except OSError:
+                    continue
+                if len(files) >= limit:
+                    break
+    digest = hashlib.sha256("\n".join("%s\t%s" % kv for kv in sorted(files.items())).encode("utf-8")).hexdigest()
+    return {"count": len(files), "digest": digest, "files": files}
+
+
+def lensfun_stamp(roots) -> dict:
+    """The newest lens database darktable can use: lensfun's timestamp.txt (seconds since 1970) under the given
+    folders, with where it was found. {} when none is found."""
+    best = {}
+    for r in roots:
+        if not r or not Path(r).is_dir():
+            continue
+        for t in Path(r).glob("**/version_*/timestamp.txt"):
+            try:
+                v = int(t.read_text().strip().split()[0])
+            except (OSError, ValueError, IndexError):
+                continue
+            if v > best.get("stamp", 0):
+                best = {"stamp": v, "where": str(t.parent)}
+    return best
+
+
+def lensfun_roots(cfg: dict) -> list:
+    out = []
+    if IS_WIN:
+        la = os.environ.get("LOCALAPPDATA", "")
+        out += [Path(la) / "lensfun" / "updates"] if la else []
+        seen = cfg.get("darktable_seen") or cfg.get("darktable")
+        if seen and seen != "flatpak":
+            out.append(Path(seen).resolve().parent.parent / "share" / "lensfun")
+    else:
+        out += [Path(os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")) / "lensfun" / "updates",
+                Path("/var/lib/lensfun-updates"), Path("/usr/share/lensfun"), Path("/usr/local/share/lensfun")]
+        if cfg.get("darktable") == "flatpak":
+            out += [Path.home() / ".var" / "app" / "org.darktable.Darktable" / "data" / "lensfun" / "updates",
+                    Path("/var/lib/flatpak/app/org.darktable.Darktable/current/active/files/share/lensfun")]
+    return out
+
+
+def darktablerc_value(cfg: dict, key: str):
+    try:
+        for line in (darktable_config_dir(cfg) / "darktablerc").read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith(key + "="):
+                return line[len(key) + 1:].strip()
+    except OSError:
+        pass
+    return None
+
+
+def render_fingerprint(cfg: dict) -> dict:
+    """What decides how this PC renders an edit, for LPL's "same result on every device" check."""
+    conf = darktable_config_dir(cfg)
+    luts, lut_err = {"count": 0, "digest": None}, None
+    folder, why = lut_folder(cfg)
+    if folder is not None:
+        try:
+            got, _ = lut_files(folder)
+            files = {rel: str(f.stat().st_size) for rel, f in got.items()}
+            luts = {"count": len(files),  # names not sent: LPL's LUT sync lists them
+                    "digest": hashlib.sha256("\n".join("%s\t%s" % kv for kv in sorted(files.items())).encode("utf-8")).hexdigest()}
+        except Exception as e:
+            lut_err = str(e)
+    else:
+        lut_err = why
+    out = {"at": time.time(), "darktable": darktable_version(cfg),
+           "icc_in": file_digest(conf / "color" / "in"), "icc_out": file_digest(conf / "color" / "out"),
+           "watermarks": file_digest(conf / "watermarks"), "luts": luts, "lensfun": lensfun_stamp(lensfun_roots(cfg)),
+           "opencl": darktablerc_value(cfg, "opencl")}
+    if lut_err:
+        out["luts"]["note"] = lut_err
+    return out
 
 
 def render_preview(cfg: dict, raw: Path, xmp: Path, out: Path, timeout=300, size=RENDER_SIZE, quality=None) -> None:
@@ -432,6 +536,11 @@ def render_preview(cfg: dict, raw: Path, xmp: Path, out: Path, timeout=300, size
         for n in ("darktablerc", "data.db"):
             if (src / n).is_file():
                 shutil.copy2(src / n, tmp / n)
+        # the user's own colour profiles (input, output, display) and watermarks: an edit that names one renders
+        # with it, as in darktable itself (before 19 Dec 2026 they were left out, so such edits came out different)
+        for n in RENDER_CONF_DIRS:
+            if (src / n).is_dir():
+                shutil.copytree(src / n, tmp / n, dirs_exist_ok=True)
         out.parent.mkdir(parents=True, exist_ok=True)
         if out.exists():
             out.unlink()
@@ -475,6 +584,11 @@ def render_batch(cfg: dict, files: list, outdir: Path, timeout_each=120) -> dict
         for n in ("darktablerc", "data.db"):
             if (src / n).is_file():
                 shutil.copy2(src / n, tmp / n)
+        # the user's own colour profiles (input, output, display) and watermarks: an edit that names one renders
+        # with it, as in darktable itself (before 19 Dec 2026 they were left out, so such edits came out different)
+        for n in RENDER_CONF_DIRS:
+            if (src / n).is_dir():
+                shutil.copytree(src / n, tmp / n, dirs_exist_ok=True)
         args = list(cmd)
         for f in files:
             args += ["--import", str(f)]
@@ -1767,7 +1881,25 @@ class Agent:
                 **({"luts": self.luts.status} if self.luts.active() and self.luts.status else {}),
                 **({"render_unavailable": render_unavailable(self.cfg)} if not self.renderer.available() else {}),
                 **({"render": self.render_progress} if getattr(self, "render_progress", None) else {}),
-                **({"render_with": self.render_with()} if self.renderer.available() else {})}
+                **({"render_with": self.render_with()} if self.renderer.available() else {}),
+                **({"fingerprint": fp} if self.renderer.available() and (fp := self.fingerprint()) else {})}
+
+    def fingerprint(self):
+        """render_fingerprint, made again every FINGERPRINT_EVERY seconds (in the background: hashing takes a moment)."""
+        fp = getattr(self, "_fingerprint", None)
+        if (fp is None or time.time() - fp.get("at", 0) > FINGERPRINT_EVERY) and not getattr(self, "_fp_running", False):
+            self._fp_running = True
+
+            def make():
+                try:
+                    self._fingerprint = render_fingerprint(self.cfg)
+                except Exception as e:
+                    log.warning("render fingerprint: %s", e)
+                    self._fingerprint = {"at": time.time(), "error": str(e)}
+                finally:
+                    self._fp_running = False
+            threading.Thread(target=make, name="fingerprint", daemon=True).start()
+        return fp
 
     def recover(self):
         """At start: whatever was being copied when the agent last stopped never arrived. Its partial file goes,
@@ -1932,6 +2064,8 @@ class Agent:
                     return
                 self.render_seen.add(job["id"])
                 status = self.full_job(ids, job["id"], job.get("payload") or {}) or "done"
+            elif kind == "send-conf":  # "copy to the NAS" in LPL's same-result check (19 Dec 2026)
+                status = self.send_conf(job["id"], job.get("payload") or {})
             elif kind == "render":
                 if job["id"] in self.render_seen:
                     return  # handed out again while this run still has it: the first one reports
@@ -2170,6 +2304,26 @@ class Agent:
         except OSError:
             pass
 
+    CONF_DIRS = {"icc_in": "color/in", "icc_out": "color/out", "watermarks": "watermarks"}
+
+    def send_conf(self, jid, payload):
+        """Send this PC's colour profiles and/or watermarks (payload "what": icc_in / icc_out / watermarks) to LPL,
+        which puts them in the NAS engine's config folder: the NAS then renders edits that use them as this PC does."""
+        conf = darktable_config_dir(self.cfg)
+        sent = 0
+        for what in payload.get("what") or []:
+            sub = self.CONF_DIRS.get(what)
+            if not sub:
+                continue
+            folder = conf / sub
+            for rel in sorted(file_digest(folder)["files"]):
+                data = (folder / rel).read_bytes()
+                self.srv.upload("/api/sameness/conf/%s/%s?job=%s" % (what, urllib.parse.quote(rel), jid), data,
+                                "application/octet-stream")
+                sent += 1
+        self.message = "Sent %d file%s to the NAS" % (sent, "" if sent == 1 else "s")
+        return "done"
+
     def full_job(self, ids, jid, payload):
         """Full-size JPEGs of these photos for a download in LPL (the version `cover` of each, quality from the
         options): each original and XMP is fetched (or the working-set copy used), rendered at full size with
@@ -2187,7 +2341,8 @@ class Agent:
                 self.message = "Full-size JPEGs for a download: %d of %d" % (n + 1, len(ids))
                 src = None
                 try:
-                    src = self.render_source(pid, tmp_root, version)
+                    # fresh: LPL's copy, never the working-set one being edited here ("same result" comparisons)
+                    src = self.render_source(pid, tmp_root, version, fresh=bool(payload.get("fresh")))
                     out = tmp_root / ("%s-full.jpg" % pid)
                     render_preview(self.cfg, src["raw"], src["xmp"], out, timeout=900, size=0, quality=quality)
                     self.srv.upload("/api/jobs/%s/full/%s" % (jid, pid), out.read_bytes(), "image/jpeg")
@@ -2209,12 +2364,12 @@ class Agent:
             self.message = "Full-size JPEGs: %d made%s" % (done, ", %d failed" % failed if failed else "")
         return "failed" if failed and not done else "done"
 
-    def render_source(self, pid, tmp_root: Path, version: int = 0) -> dict:
+    def render_source(self, pid, tmp_root: Path, version: int = 0, fresh: bool = False) -> dict:
         """One photo to render: its working-set copy, or its original and XMP downloaded as <id>.<ext> (+ .xmp, the
         sidecar name darktable-cli looks for) into a folder of its own. version: the edit of that version (its own
         XMP from LPL; the working-set copy holds version 0)."""
         it = self.items.get(pid)
-        if not version and it and Path(it["local_path"]).is_file() and Path(it["local_path"] + ".xmp").is_file():
+        if not version and not fresh and it and Path(it["local_path"]).is_file() and Path(it["local_path"] + ".xmp").is_file():
             return {"pid": pid, "name": it.get("filename") or pid, "raw": Path(it["local_path"]),
                     "xmp": Path(it["local_path"] + ".xmp"), "tmp": None}
         name = self.photo_name(pid)

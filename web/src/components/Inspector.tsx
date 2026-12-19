@@ -16,6 +16,7 @@ import { bumpVersions } from '../versions'
 import { useVersionsFor, VersionsStrip } from './Versions'
 import { updatePreviews } from './RenderProgress'
 import { processOnNas, NasMade } from './NasDialog'
+import { samenessApi } from '../samenessApi'
 import { downloadFull, downloadHint, downloadLabel, downloadPhotos, fullDevices, fullOnLabel } from '../download'
 
 /** s.meta for one version of the photos (R17): sends `version`, and has the versions strip load again afterwards. */
@@ -371,6 +372,12 @@ export function Inspector() {
             <button className="btn" title={downloadHint('jpeg')} onClick={() => downloadPhotos(photos.map(p => p.id), 'jpeg')}>{downloadLabel('jpeg', photos.length)}</button>
             {!s.isLocal && fullDevices(s.agents).map(d => <button key={d.id} className="btn" title={downloadHint('full') + (d.nas ? '' : ` (here: ${d.name} renders them, usually faster)`)} onClick={() => downloadFull(photos.map(p => p.id), s.toast, {}, d)}>{fullOnLabel(photos.length, d)}</button>)}
           </div>
+          {!s.isLocal && photos.length === 1 && fullDevices(s.agents).length >= 2 && (
+            <button className="btn" title="Renders this photo at full size on the NAS and on each online PC, then compares the pictures pixel by pixel (Devices › Same result on every device)"
+              onClick={() => samenessApi.compare(photos[0].id).then(r => s.toast(`Rendering on ${r.devices.length} devices: the result is in Devices › Same result on every device`)).catch(e => s.toast(e.message))}>
+              Compare rendering on every device
+            </button>
+          )}
           <SeriesPicker ids={photos.map(p => p.id)} />
           <HideButton photos={photos} />
         </>
