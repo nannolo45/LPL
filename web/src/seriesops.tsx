@@ -106,27 +106,35 @@ export function useSeriesOps() {
   /** "Download" for a whole series or folder (19 Dec 2026): every photo in the series' order (hidden ones left out,
    *  as in the library), one zip named after it. Full-size JPEGs carry the latest edits (the NAS renders what is
    *  stale first); preview-size ones are what LPL shows; originals come with their .xmp edits. */
-  const download = async (t: Target, name: string, kind: DownloadKind) => {
+  const seriesIds = async (t: Target) => {
+    const filters = { ...DEFAULTS.filters, ...(t.kind === 'folder' ? { series_folder: t.id } : { series: t.id }) }
+    return (await api.ids([{ f: 'custom', d: 'asc' }], filters, 1)).ids
+  }
+  const download = async (getIds: () => number[] | Promise<number[]>, name: string, kind: DownloadKind) => {
     try {
-      const filters = { ...DEFAULTS.filters, ...(t.kind === 'folder' ? { series_folder: t.id } : { series: t.id }) }
-      const { ids } = await api.ids([{ f: 'custom', d: 'asc' }], filters, 1)
+      const ids = await getIds()
       if (kind !== 'full' && ids.length > 1) s.toast(`Downloading ${ids.length} photos of “${name}”…`)
       await downloadSeries(ids, name, kind, s.toast)
     } catch (e) { fail(e) }
   }
-  const downloadItems = (t: Target, name: string, n: number): MenuItem[] => {
+  /** the three ways to download a set of photos in order (a series, a folder, a strip or frame) */
+  const downloadKinds = (getIds: () => number[] | Promise<number[]>, name: string, n: number): MenuItem[] => {
     const full = !s.isLocal && nasCanExport(s.agents)
     return [
-      ...(!s.isLocal ? [{ label: seriesDownloadLabel('full', n) + (full ? '' : ' (needs the NAS online)'), disabled: !full || !n, onClick: () => { download(t, name, 'full') } }] : []),
-      { label: seriesDownloadLabel('jpeg', n), disabled: !n, onClick: () => { download(t, name, 'jpeg') } },
-      { label: seriesDownloadLabel('original', n), disabled: !n, onClick: () => { download(t, name, 'original') } },
+      ...(!s.isLocal ? [{ label: seriesDownloadLabel('full', n) + (full ? '' : ' (needs the NAS online)'), disabled: !full || !n, onClick: () => { download(getIds, name, 'full') } }] : []),
+      { label: seriesDownloadLabel('jpeg', n), disabled: !n, onClick: () => { download(getIds, name, 'jpeg') } },
+      { label: seriesDownloadLabel('original', n), disabled: !n, onClick: () => { download(getIds, name, 'original') } },
     ]
   }
+  const downloadItems = (t: Target, name: string, n: number): MenuItem[] => downloadKinds(() => seriesIds(t), name, n)
+  /** "Download all photos…" for photos already known in order: a strip, a frame, a group of frames (19 Dec 2026) */
+  const downloadIdsItem = (ids: number[], name: string): MenuItem =>
+    ({ label: 'Download all photos…', disabled: !ids.length, sub: downloadKinds(() => ids, name.split('/').filter(Boolean).join(' - '), ids.length) })
   const importMiro = () => setMiro(true)
   const node = <>{askNode}{miro && <MiroImport onClose={() => setMiro(false)} onDone={id => {
     setMiro(false); done(); open({ kind: 'series', id }); s.toast('Made the series from the Miro board')
   }} />}</>
-  return { node, ask, open, download, downloadItems, importMiro, newSeries, newFolder, moveFolder, renameSeries, renameFolder, deleteSeries, deleteFolder, moveSeries, colorSeries, done, fail }
+  return { node, ask, open, download, downloadItems, downloadIdsItem, importMiro, newSeries, newFolder, moveFolder, renameSeries, renameFolder, deleteSeries, deleteFolder, moveSeries, colorSeries, done, fail }
 }
 export type SeriesOps = ReturnType<typeof useSeriesOps>
 

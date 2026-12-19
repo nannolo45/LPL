@@ -945,13 +945,19 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     return nestJoin(common) || nestJoin(targetParts) || name
   }
   /** a subfolder heading: every strip inside it, in the order shown */
-  const groupEdit = (fid: number): MenuItem => {
+  const groupIds = (fid: number): number[] => {
     const rows = data?.tree || []
     const i = rows.findIndex(r => r.folder === fid)
     const keys = (i >= 0 ? underHeading(rows, i) : []).filter(r => r.series != null).map(r => lanes.find(x => x.series?.id === r.series)?.key || '')
-    return editItem(idsOfLanes(keys, shownOf), nestJoin(folderPath(s.seriesFolders, fid)))
+    return idsOfLanes(keys, shownOf)
   }
+  const groupEdit = (fid: number): MenuItem => editItem(groupIds(fid), nestJoin(folderPath(s.seriesFolders, fid)))
   /** a frame holding frames (a single series' board) */
+  const frameGroupIds = (gid: number): number[] => {
+    const rows = data?.ftree || []
+    const i = rows.findIndex(r => r.frame === gid)
+    return idsOfLanes((i >= 0 ? underHeading(rows, i) : []).filter(r => r.lane != null).map(r => r.lane!), shownOf)
+  }
   const frameGroupEdit = (gid: number, label: string): MenuItem => {
     const rows = data?.ftree || []
     const i = rows.findIndex(r => r.frame === gid)
@@ -964,8 +970,9 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     ...(l.frame && (l.series || l.key[0] === 'f') ? [{ label: `Show on the board${linked ? ' (linked)' : ''}`, onClick: () => laneOnBoard(l.key) }] : []),
     ...((shownOf.get(l.key) || []).length ? [focusKey === l.key ? { label: 'Back to the strips', onClick: () => setFocusKey(null) } : { label: 'Show as a grid', onClick: () => setFocusKey(l.key) }] : []),
   ]
+  const laneDownload = (l: Lane): MenuItem => ops.downloadIdsItem(idsOfLanes([l.key], shownOf), lanePlace(l))
   const laneMenu = (l: Lane): MenuItem[] | null => {
-    const head = [laneEdit(l), ...lanePhoneItems(l)]
+    const head = [laneEdit(l), laneDownload(l), ...lanePhoneItems(l)]
     if (!l.series) {
       const items: MenuItem[] = [...head]
       if (!phone && l.frame && l.key[0] === 'f') items.push({ label: 'Show on the board', onClick: () => laneOnBoard(l.key) })
@@ -992,6 +999,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     if (!f) return []
     return [
       groupEdit(f.id),
+      ops.downloadIdsItem(groupIds(f.id), nestJoin(folderPath(s.seriesFolders, f.id))),
       { label: 'Open as board', onClick: () => openAsBoard({ kind: 'folder', id: f.id }) },
       { label: 'Open this folder alone', onClick: () => ops.open({ kind: 'folder', id: f.id }) },
       { label: 'New strip here', onClick: () => { if (folded.includes(f.id)) fold(f.id); setNaming({ folder: f.id, ids: [], ext: false }) } },
@@ -1061,6 +1069,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
                 <div className="grow" />
                 <MenuButton label={linked ? `More for the frame ${g.label}: edit in darktable, open as board, new frame, delete` : `More for the frame ${g.label}: edit in darktable, rename`} className="smore lane-more" items={[
                   frameGroupEdit(g.id, g.label),
+                  ops.downloadIdsItem(frameGroupIds(g.id), g.label),
                   ...(linked ? [{ label: 'Open as board', onClick: () => showFrameOnBoard(target, g.id) },
                     { label: 'New frame here', onClick: () => { if (folded.includes(fk)) fold(fk); setNaming({ folder: -g.id, ids: [], ext: false }) } }] : []),
                   { label: 'Rename', onClick: () => setEditKey('h' + g.id) },
