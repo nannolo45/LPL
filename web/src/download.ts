@@ -60,6 +60,15 @@ export function fullDevices(agents: { id: string; name: string; online: boolean;
   return [...pcs, ...nas]
 }
 
+/** Online PCs that cannot render full-size JPEGs, and why (19 Dec 2026: Tom updated his agent and his desktop still
+ *  did not show, with no word why). An agent from before 19 Dec does not announce `full`. */
+export function fullBlocked(agents: { id: string; name: string; os: string; online: boolean; caps?: string[]; state?: { render_unavailable?: string; version?: string } }[]): { name: string; why: string }[] {
+  return agents.filter(a => a.id !== 'nas' && a.online && ['windows', 'linux', 'darwin'].includes(a.os) && !(a.caps || []).includes('full'))
+    .map(a => ({ name: a.name || a.id,
+      why: a.state?.render_unavailable ? `can't render: ${a.state.render_unavailable}`
+        : `its LPL agent${a.state?.version ? ` (${a.state.version})` : ''} is too old: update it` }))
+}
+
 /** "Download 3 full-size JPEGs (zip) · render on Desktop": one entry per device that can render them (19 Dec 2026). */
 export const fullOnLabel = (n: number, d: FullDevice) => `${downloadLabel('full', n)} · render on ${d.nas ? 'the NAS' : d.name}`
 
