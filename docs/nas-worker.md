@@ -139,3 +139,12 @@ a stop ends the model in 0.1-0.25 s; the tarball runs in `python:3.12-slim` on b
 4. **Memory rule**: the model's measured peak (P10a, or the NAS's benchmark if larger) plus 20-50 MB per megapixel;
    refused when that is more than MemAvailable (or the container's limit). The numbers per megapixel are estimates.
 5. The image grows by about 95 MB (amd64) / 75 MB (arm64) for everyone, also for owners who never use the NAS worker.
+
+## Film data for spektrafilm (19 Dec 2026)
+
+darktable's spektrafilm (film emulation, often used for black-and-white looks) needs a spectral data pack that
+darktable downloads apart from itself (github.com/darktable-org/darktable-spektrafilm). Without it the module passes
+the photo through, so B&W edits came out in colour from the NAS. Before rendering an edit that uses spektrafilm, the
+worker fetches the packs the manifest lists (sha256-checked, about 8 MB, re-checked once a day) into
+`<data>/nas-worker/xdg/darktable/spektrafilm/packs/<lut hash>/` and starts the engine with `XDG_DATA_HOME` there.
+When no pack can be fetched, such photos fail with why ("render it on a PC") instead of rendering in colour.
