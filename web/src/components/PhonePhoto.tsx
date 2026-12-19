@@ -23,7 +23,7 @@ import { SeriesLine, usePhotoSeries } from './SeriesLine'
 import { IC, MenuSheet, MHeader, useOrient } from './PhoneLibrary'
 import { usePhoneSplit } from './SplitHandle'
 import { updatePreviews } from './RenderProgress'
-import { downloadFull, downloadPhotos, nasCanExport } from '../download'
+import { downloadFull, downloadPhotos, fullDevices } from '../download'
 
 const K_SECTIONS = 'lpl.phone.photoSections'
 const store = {
@@ -161,7 +161,7 @@ export function PhonePhotoPage({ id, onBack, onNewTab, onOpenFolder, onOpenSerie
     ['Open in new tab', onNewTab],
     s.isLocal ? null : ['Send to device…', () => setSend(true)],
     ['Download JPEG', () => downloadPhotos([p.id], 'jpeg')],  // 8 Dec: to the phone, as LPL shows it
-    !s.isLocal && nasCanExport(s.agents) ? ['Download full-size JPEG', () => downloadFull([p.id], s.toast)] : null,
+    ...(s.isLocal ? [] : fullDevices(s.agents).map(d => [`Download full-size JPEG · render on ${d.nas ? 'the NAS' : d.name}`, () => downloadFull([p.id], s.toast, {}, d)] as [string, () => void])),
     ['Download original', () => downloadPhotos([p.id], 'original')],
     ['Versions', () => reveal('[data-part="versions"]')],
     ['Edit record', () => reveal('[data-part="edits"]')],
