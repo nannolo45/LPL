@@ -970,7 +970,8 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     ...(l.frame && (l.series || l.key[0] === 'f') ? [{ label: `Show on the board${linked ? ' (linked)' : ''}`, onClick: () => laneOnBoard(l.key) }] : []),
     ...((shownOf.get(l.key) || []).length ? [focusKey === l.key ? { label: 'Back to the strips', onClick: () => setFocusKey(null) } : { label: 'Show as a grid', onClick: () => setFocusKey(l.key) }] : []),
   ]
-  const laneDownload = (l: Lane): MenuItem => ops.downloadIdsItem(idsOfLanes([l.key], shownOf), lanePlace(l))
+  const laneDownload = (l: Lane): MenuItem => ops.downloadIdsItem(idsOfLanes([l.key], shownOf), lanePlace(l),
+    l.series ? `the series “${l.label}”` : l.key === 'all' ? `the whole ${isFolder ? 'folder' : 'series'}` : l.frame ? `only the frame “${l.label}”` : `only “${l.label}”`)
   const laneMenu = (l: Lane): MenuItem[] | null => {
     const head = [laneEdit(l), laneDownload(l), ...lanePhoneItems(l)]
     if (!l.series) {
@@ -999,7 +1000,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     if (!f) return []
     return [
       groupEdit(f.id),
-      ops.downloadIdsItem(groupIds(f.id), nestJoin(folderPath(s.seriesFolders, f.id))),
+      ops.downloadIdsItem(groupIds(f.id), nestJoin(folderPath(s.seriesFolders, f.id)), `the folder “${f.name}”`),
       { label: 'Open as board', onClick: () => openAsBoard({ kind: 'folder', id: f.id }) },
       { label: 'Open this folder alone', onClick: () => ops.open({ kind: 'folder', id: f.id }) },
       { label: 'New strip here', onClick: () => { if (folded.includes(f.id)) fold(f.id); setNaming({ folder: f.id, ids: [], ext: false }) } },
@@ -1069,7 +1070,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
                 <div className="grow" />
                 <MenuButton label={linked ? `More for the frame ${g.label}: edit in darktable, open as board, new frame, delete` : `More for the frame ${g.label}: edit in darktable, rename`} className="smore lane-more" items={[
                   frameGroupEdit(g.id, g.label),
-                  ops.downloadIdsItem(frameGroupIds(g.id), g.label),
+                  ops.downloadIdsItem(frameGroupIds(g.id), nestJoin([...targetParts, g.label]), `the frame “${g.label}” with its frames`),
                   ...(linked ? [{ label: 'Open as board', onClick: () => showFrameOnBoard(target, g.id) },
                     { label: 'New frame here', onClick: () => { if (folded.includes(fk)) fold(fk); setNaming({ folder: -g.id, ids: [], ext: false }) } }] : []),
                   { label: 'Rename', onClick: () => setEditKey('h' + g.id) },

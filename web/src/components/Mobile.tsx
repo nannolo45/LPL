@@ -71,7 +71,7 @@ function SeriesTab({ open, board }: { open: (key: number) => void; board: (key: 
       <div className="row" style={{ gap: 8 }}>
         <button className="btn primary big grow" onClick={() => board(key)} title={`Open ${name} as the ${modeOf(key)} you last used (switch to the ${modeOf(key) === 'board' ? 'strip' : 'board'} at the top)`}>Open {modeOf(key)}</button>
         <button className="btn big grow" onClick={() => open(key)} title={`Show the photos of ${name} in the Library tab, in the series' order`}>See in Library</button>
-        <MenuButton label={`Download the photos of ${name}`} className="btn big mcard-dl" items={ops.downloadItems(targetOf(key)!, name, n)}>
+        <MenuButton label={`Download the photos of ${name}`} className="btn big mcard-dl" items={ops.downloadCardItems(targetOf(key)!, name, n)}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>
         </MenuButton>
       </div>

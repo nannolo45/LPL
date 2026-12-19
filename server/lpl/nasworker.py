@@ -751,7 +751,14 @@ class Worker:
         stop_watch = threading.Event()
 
         def watch():  # Stop: the worker is asked to stop (SIGTERM), it removes its partial file
+            n = 0
             while not stop_watch.wait(1.0):
+                n += 1
+                if n % 5 == 0:  # keep the device row fresh during a long job: it read as offline after 15 s (19 Dec 2026)
+                    try:
+                        self.beat()
+                    except Exception:  # noqa: BLE001
+                        log.exception("NAS beat")
                 if self._stopping(jid) and p.poll() is None:
                     try:
                         os.killpg(p.pid, signal.SIGTERM)

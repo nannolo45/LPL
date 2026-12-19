@@ -134,7 +134,7 @@ export function SeriesTree({ current, phone = false, onOpened }: { current: Targ
     return [
       { label: 'Rename', onClick: () => ops.renameSeries(x) },
       { label: 'Move to folder…', sub: targets.length ? targets : [{ label: 'No folder yet: make one with “+ New folder”', disabled: true }] },
-      { label: 'Download all photos…', sub: ops.downloadItems({ kind: 'series', id: x.id }, x.name, x.count) },
+      ops.downloadItem({ kind: 'series', id: x.id }, x.name, x.count),
       ...upDown('s' + x.id),
       { label: 'Delete series', danger: true, onClick: () => { ops.deleteSeries(x) } },
     ]
@@ -146,7 +146,7 @@ export function SeriesTree({ current, phone = false, onOpened }: { current: Targ
       { label: `New folder in ${f.name}`, onClick: () => { ops.newFolder(f).then(id => { if (id != null) setOpen(o => (o.includes(f.id) ? o : [...o, f.id])) }) } },
       { label: 'Rename', onClick: () => ops.renameFolder(f) },
       ...(targets.length ? [{ label: 'Move to folder…', sub: targets }] : []),
-      { label: 'Download all photos…', sub: ops.downloadItems({ kind: 'folder', id: f.id }, f.name, f.total_count ?? f.count) },
+      ops.downloadItem({ kind: 'folder', id: f.id }, f.name, f.total_count ?? f.count),
       ...upDown('f' + f.id),
       { label: 'Delete folder', danger: true, onClick: () => ops.deleteFolder(f) },
     ]
