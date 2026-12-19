@@ -480,3 +480,32 @@ def test_library_filter_preview_not_updated(clean):
     ids = r["ids"] if isinstance(r, dict) else r
     assert ids == [1]
     assert stale(clean)["count"] == 1   # the Devices page counts the same photos
+
+
+def test_full_size_download_rendered_on_a_pc(clean, base_url, agent_mod, fake_dt, tmp_path):  # noqa: F811
+    """19 Dec 2026: a full-size JPEG for a download can be rendered on a PC instead of the NAS (it is faster)."""
+    from lpl import download
+    a = agent_mod.Agent({"id": "pc-full", "name": "Desktop", "server": base_url, "password": "", "auto_sync_seconds": 0,
+                         "darktable": fake_dt["darktable"], "darktable_configdir": fake_dt["darktable_configdir"]})
+    hb = a.heartbeat_body()
+    assert "full" in hb["caps"]
+    a.take(clean.post("/api/agents/heartbeat", json=hb).json())
+    assert any(d["id"] == "pc-full" for d in clean.get("/api/download/devices").json()["devices"])
+    r = clean.post("/api/download/full", json={"ids": [2, 3], "device": "pc-full"}).json()
+    assert r["job"] and r["job"]["estimate"]["text"] == "on Desktop" and len(r["jobs"]) == 1
+    job = next(j for j in clean.post("/api/agents/heartbeat", json=hb).json()["jobs"] if j["kind"] == "export")
+    assert job["id"] == r["jobs"][0]
+    a.handle(job)
+    st = clean.get("/api/download/jobs/%d" % job["id"]).json()
+    assert st == {"id": job["id"], "status": "done", "total": 2, "done": 2, "failed": 0, "agent": "pc-full"}
+    args = json.loads(fake_dt["log"].read_text().splitlines()[-1])
+    assert "--width" not in args and args[args.index("--hq") + 1] == "true"
+    assert "plugins/imageio/format/jpeg/quality=95" in args
+    assert download.full_path(2) is not None and download.full_path(3) is not None
+    z = clean.get("/api/download", params={"ids": "2,3", "kind": "full"})
+    assert z.status_code == 200 and z.headers["content-type"] == "application/zip"
+    # an unknown or offline device is refused, not queued for nobody
+    with db.write_lock:
+        db.conn().execute("DELETE FROM nas_results")
+        db.conn().commit()
+    assert clean.post("/api/download/full", json={"ids": [3], "device": "nope"}).status_code == 409

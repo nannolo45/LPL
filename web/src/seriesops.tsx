@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api, SeriesFolder, SeriesInfo, Target } from './api'
 import { DEFAULTS, useStore } from './store'
-import { DownloadKind, downloadSeries, nasExports, seriesDownloadLabel } from './download'
+import { DownloadKind, downloadSeries, FullDevice, fullDevices, seriesDownloadLabel } from './download'
 import { useAsk } from './components/Ask'
 import { keyOf } from './seriesnav'
 import { MiroImport } from './components/MiroImport'
@@ -110,19 +110,26 @@ export function useSeriesOps() {
     const filters = { ...DEFAULTS.filters, ...(t.kind === 'folder' ? { series_folder: t.id } : { series: t.id }) }
     return (await api.ids([{ f: 'custom', d: 'asc' }], filters, 1)).ids
   }
-  const download = async (getIds: () => number[] | Promise<number[]>, name: string, kind: DownloadKind) => {
+  const download = async (getIds: () => number[] | Promise<number[]>, name: string, kind: DownloadKind, device?: FullDevice) => {
     try {
       const ids = await getIds()
       if (kind !== 'full' && ids.length > 1) s.toast(`Downloading ${ids.length} photos of “${name}”…`)
-      await downloadSeries(ids, name, kind, s.toast)
+      await downloadSeries(ids, name, kind, s.toast, device)
     } catch (e) { fail(e) }
   }
   /** the three ways to download a set of photos in order (a series, a folder, a strip or frame); the entry that
    *  opens them says what is downloaded (19 Dec 2026: Tom could not tell a series' download from a strip's) */
   const downloadKinds = (getIds: () => number[] | Promise<number[]>, name: string, n: number): MenuItem[] => {
-    const full = nasExports(s.agents)
+    // full size: rendered by the NAS or a PC; with more than one, a list to pick from, like "Edit in" (19 Dec 2026)
+    const devs = s.isLocal ? [] : fullDevices(s.agents)
+    const fullItem: MenuItem = !devs.length
+      ? { label: seriesDownloadLabel('full') + ' (no device can render them: turn the NAS engine on in Settings › NAS, or open LPL’s agent on a PC with darktable)', disabled: true }
+      : devs.length === 1
+        ? { label: `${seriesDownloadLabel('full')}, rendered on ${devs[0].nas ? 'the NAS' : devs[0].name}`, disabled: !n, onClick: () => { download(getIds, name, 'full', devs[0]) } }
+        : { label: seriesDownloadLabel('full') + '…', disabled: !n, sub: devs.map(d => ({
+            label: d.nas ? 'Render on the NAS' : `Render on ${d.name} (PC, usually faster)`, onClick: () => { download(getIds, name, 'full', d) } })) }
     return [
-      ...(!s.isLocal ? [{ label: seriesDownloadLabel('full') + (full ? '' : ' (the NAS has no darktable engine on: Settings › NAS)'), disabled: !full || !n, onClick: () => { download(getIds, name, 'full') } }] : []),
+      ...(!s.isLocal ? [fullItem] : []),
       { label: seriesDownloadLabel('jpeg'), disabled: !n, onClick: () => { download(getIds, name, 'jpeg') } },
       { label: seriesDownloadLabel('original'), disabled: !n, onClick: () => { download(getIds, name, 'original') } },
     ]

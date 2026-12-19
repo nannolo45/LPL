@@ -22,6 +22,7 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from . import db, media, scanner, versions
+from .config import config
 
 router = APIRouter()
 CHUNK = 1 << 20
@@ -99,15 +100,58 @@ def full_path(pid: int) -> Optional[Path]:
     return None
 
 
-def prepare_full(ids: List[int]) -> dict:
+PC_CAP = "full"  # a PC agent that renders full-size JPEGs for downloads (agent/lpl_agent.py full_job)
+
+
+def full_devices() -> List[dict]:
+    """Who can render full-size JPEGs for a download: the NAS (when its engine is on) and each online PC agent
+    that announces `full`. [{id, name, online}]"""
+    from . import api, nasworker, transfers
+    c = db.conn()
+    out = []
+    for a in api.list_agents():
+        if a["id"] == nasworker.NAS_ID:
+            if "export" in (a.get("caps") or []):
+                out.append({"id": a["id"], "name": a["name"] or "NAS", "online": True, "nas": True})
+        elif a["online"] and PC_CAP in transfers.caps_of(c, a["id"]):
+            out.append({"id": a["id"], "name": a["name"] or a["id"], "online": True, "nas": False})
+    return out
+
+
+def _prepare_on_pc(todo: List[int], device: str, out: dict) -> dict:
+    """Full-size JPEGs rendered by a PC agent (19 Dec 2026: Tom's desktop is much faster than the NAS): one job per
+    cover version; the PC fetches each original and that version's XMP, renders it with darktable-cli and posts the
+    JPEG to /api/jobs/{jid}/full/{pid}. The result is found by full_path like the NAS's."""
+    dev = next((d for d in full_devices() if d["id"] == device), None)
+    if dev is None:
+        out["refused"] = "%s is not online, or its LPL agent cannot render full-size JPEGs (update it)" % device
+        return out
+    by_cover: dict = {}
+    for i in todo:
+        by_cover.setdefault(versions.cover_of(i), []).append(i)
+    with db.write_lock:
+        c = db.conn()
+        for n, group in sorted(by_cover.items()):
+            cur = c.execute("INSERT INTO jobs(agent_id,kind,payload,created) VALUES(?,?,?,?)",
+                            (device, "export", json.dumps({"ids": group, "options": dict(FULL_OPTIONS), "cover": n}), time.time()))
+            out["jobs"].append(cur.lastrowid)
+        c.commit()
+    out["job"] = {"id": out["jobs"][0], "estimate": {"text": "on %s" % dev["name"]}}
+    return out
+
+
+def prepare_full(ids: List[int], device: Optional[str] = None) -> dict:
     """{ready: [ids], job: {id, estimate} | None, refused: message | None}. The photos without an up-to-date
-    full-size JPEG get one NAS export job per cover version (the version's own edit is sent with it)."""
+    full-size JPEG get one export job per cover version (the version's own edit is sent with it), on the NAS or,
+    when `device` names one, on that PC."""
     from . import nasworker
     ready = [i for i in ids if _row(i) and full_path(i) is not None]
     todo = [i for i in ids if _row(i) and i not in ready]
     out = {"ready": ready, "job": None, "jobs": [], "refused": None}
     if not todo:
         return out
+    if device and device != nasworker.NAS_ID:
+        return _prepare_on_pc(todo, device, out)
     est = nasworker.check_job("export", todo, dict(FULL_OPTIONS))
     if est.get("refuse"):
         out["refused"] = est["refuse"]
@@ -315,7 +359,7 @@ def download_full_prepare(body: dict = Body(...)):
     ids = _ids(",".join(str(i) for i in (body.get("ids") or [])))
     if not ids:
         raise HTTPException(400, "no photos")
-    out = prepare_full(ids)
+    out = prepare_full(ids, body.get("device") or None)
     if out["refused"]:
         return JSONResponse({"error": "refused", "message": out["refused"], **out}, status_code=409)
     return out
@@ -331,3 +375,52 @@ def photo_jpeg(pid: int):
         scanner.prioritize([pid])
         raise HTTPException(404, "preview not ready")
     return FileResponse(p, media_type="image/jpeg", filename=jpeg_name(r["filename"]))
+
+
+@router.get("/api/download/devices")
+def download_devices():
+    """Who can render full-size JPEGs for a download (the menu's "Render on" list)."""
+    return {"devices": full_devices()}
+
+
+@router.post("/api/jobs/{jid}/full/{pid}")
+async def full_from_pc(jid: int, pid: int, request: Request, failed: str = ""):
+    """A PC agent's full-size JPEG of one photo of its export job (the body), or `failed`=why it could not."""
+    j = db.conn().execute("SELECT agent_id, kind FROM jobs WHERE id=?", (jid,)).fetchone()
+    if not j or j["kind"] != "export":
+        raise HTTPException(404, "no such export job")
+    dev = getattr(request.state, "device", None)
+    if dev is not None and dev.get("agent") != j["agent_id"]:
+        raise HTTPException(403, "this job belongs to another device")
+    out_path, state, error = None, "done", None
+    if failed:
+        state, error = "failed", failed[:400]
+    else:
+        data = await request.body()
+        if not data.startswith(b"\xff\xd8"):
+            raise HTTPException(400, "not a JPEG")
+        d = config.data_dir / "full-downloads"
+        d.mkdir(parents=True, exist_ok=True)
+        p = d / ("%d-%d.jpg" % (jid, pid))
+        tmp = p.with_suffix(".part")
+        tmp.write_bytes(data)
+        tmp.replace(p)
+        out_path = str(p)
+    with db.write_lock:
+        db.conn().execute("INSERT INTO nas_results(job_id,photo_id,state,error,out_path,ended) VALUES(?,?,?,?,?,?) "
+                          "ON CONFLICT(job_id,photo_id) DO UPDATE SET state=excluded.state, error=excluded.error, "
+                          "out_path=excluded.out_path, ended=excluded.ended", (jid, pid, state, error, out_path, time.time()))
+        db.conn().commit()
+    return {"ok": True}
+
+
+@router.get("/api/download/jobs/{jid}")
+def download_job(jid: int):
+    """How far a full-size job is, on the NAS or a PC: {status, total, done, failed, agent}."""
+    c = db.conn()
+    j = c.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
+    if not j or j["kind"] != "export":
+        raise HTTPException(404, "no such job")
+    total = len(json.loads(j["payload"] or "{}").get("ids") or [])
+    r = c.execute("SELECT SUM(state='done') d, SUM(state='failed') f FROM nas_results WHERE job_id=?", (jid,)).fetchone()
+    return {"id": jid, "status": j["status"], "total": total, "done": r["d"] or 0, "failed": r["f"] or 0, "agent": j["agent_id"]}
