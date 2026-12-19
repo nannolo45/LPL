@@ -510,3 +510,84 @@ def test_render_skips_edits_needing_a_module_the_nas_lacks_and_gets_the_lut_fold
             db.conn().execute("DELETE FROM nas_results")
             db.conn().commit()
         nasworker._modules_cache.clear()
+
+
+def test_spektrafilm_edits_get_the_film_data_pack(nas, tmp_path, monkeypatch):
+    """19 Dec 2026: Tom's B&W look is spektrafilm, which needs a data pack darktable downloads apart; the NAS had none
+    and rendered the photos in colour. Now LPL fetches the pack (checked) and the engine gets XDG_DATA_HOME."""
+    import hashlib
+    client, nasworker, log = nas
+    from lpl import db, scanner
+    from lpl.config import config
+    eng = tmp_path / "engine"
+    plug = eng / "lib" / "darktable" / "plugins"
+    plug.mkdir(parents=True)
+    for m in ("colorin", "lut3d", "spektrafilm"):
+        (plug / ("lib%s.so" % m)).write_bytes(b"")
+    monkeypatch.setenv("LPL_ENGINE_DIR", str(eng))
+    nasworker._modules_cache.clear()
+    shutil.rmtree(nasworker.engine_data_home(), ignore_errors=True)
+    nasworker._spektra.update(checked=0.0, error=None)
+    files = {"pack.json": b'{"x":1}', "profiles/kodak.json": b"{}"}
+    manifest = {"format": 1, "packs": [{"lut_hash": "565f4ec4", "base": "packs/0.3.3", "files": [
+        {"path": k, "size": len(v), "sha256": hashlib.sha256(v).hexdigest()} for k, v in files.items()]}]}
+    online = {"v": False}
+    jids = []
+    fetched = []
+
+    def fake_fetch(url, timeout=60):
+        if not online["v"]:
+            raise OSError("no network")
+        fetched.append(url)
+        if url.endswith("/manifest.json"):
+            return json.dumps(manifest).encode()
+        return files[url.split("/packs/0.3.3/", 1)[1]]
+    monkeypatch.setattr(nasworker, "_fetch", fake_fetch)
+    pid = originals()[0]
+    rel = db.conn().execute("SELECT relpath FROM photos WHERE id=?", (pid,)).fetchone()[0]
+    side = Path(str(scanner.abs_of(rel)) + ".xmp")
+    side.write_text(BW_XMP % "spektrafilm")
+    try:
+        with db.write_lock:
+            db.conn().execute("UPDATE photos SET edited=1 WHERE id=?", (pid,))
+            db.conn().commit()
+        # offline and no pack yet: the photo fails with why, it is not rendered in colour
+        client.post("/api/previews/render", json={"ids": [pid], "agent_ids": ["nas"]})
+        jid = run_next(nasworker)
+        jids.append(jid)
+        res = client.get("/api/nas/jobs/%d" % jid).json()["results"]
+        assert res[0]["state"] == "failed" and "film data" in res[0]["error"]
+        assert not requests(log)
+        # online: the pack is laid out where darktable looks, and the engine is told where that is
+        online["v"] = True
+        nasworker._spektra.update(checked=0.0)
+        with db.write_lock:
+            db.conn().execute("DELETE FROM nas_results")
+            db.conn().commit()
+        client.post("/api/previews/render", json={"ids": [pid], "agent_ids": ["nas"]})
+        jid = run_next(nasworker)
+        jids.append(jid)
+        res = client.get("/api/nas/jobs/%d" % jid).json()["results"]
+        assert res[0]["state"] == "done"
+        pack = config.data_dir / "nas-worker" / "xdg" / "darktable" / "spektrafilm" / "packs" / "565f4ec4"
+        assert (pack / "pack.json").read_bytes() == files["pack.json"]
+        assert (pack / "profiles" / "kodak.json").read_bytes() == b"{}"
+        assert requests(log)[-1]["xdg_data_home"] == str(config.data_dir / "nas-worker" / "xdg")
+        # a day's grace: the next job does not ask GitHub again
+        n = len(fetched)
+        assert nasworker.ensure_spektrafilm() is None and len(fetched) == n
+        # a pack whose file does not match its checksum is refused
+        shutil.rmtree(nasworker.engine_data_home())
+        nasworker._spektra.update(checked=0.0)
+        files["pack.json"] = b"tampered"
+        assert "checksum" in nasworker.ensure_spektrafilm()
+    finally:
+        side.unlink()
+        with db.write_lock:
+            db.conn().execute("UPDATE photos SET edited=0")
+            db.conn().execute("DELETE FROM nas_results")
+            db.conn().executemany("DELETE FROM jobs WHERE id=?", [(j,) for j in jids])
+            db.conn().execute("UPDATE photos SET preview_ts=0 WHERE id=?", (pid,))  # later tests count fresh previews
+            db.conn().commit()
+        nasworker._modules_cache.clear()
+        nasworker._spektra.update(checked=0.0, error=None)

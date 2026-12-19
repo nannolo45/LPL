@@ -16,7 +16,7 @@ models = args[args.index("--models") + 1] if "--models" in args else None
 req = json.loads(sys.stdin.read())
 if os.environ.get("FAKE_ENGINE_LOG"):
     with open(os.environ["FAKE_ENGINE_LOG"], "a") as f:
-        f.write(json.dumps({"args": args, "req": req}) + "\n")
+        f.write(json.dumps({"args": args, "req": req, "xdg_data_home": os.environ.get("XDG_DATA_HOME")}) + "\n")
 stop = {"v": False}
 signal.signal(signal.SIGTERM, lambda *a: stop.update(v=True))
 

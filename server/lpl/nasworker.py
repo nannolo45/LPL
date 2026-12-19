@@ -565,17 +565,112 @@ def engine_modules() -> Optional[set]:
     return _modules_cache.get("mods")
 
 
+def edit_modules(xmp_text: Optional[str]) -> set:
+    """The modules an edit's history turns on (empty: none, or it cannot tell)."""
+    if not xmp_text:
+        return set()
+    from . import xmp as xmp_mod
+    try:
+        hist = xmp_mod.parse(xmp_text.encode("utf-8", "replace"))["history"]
+    except Exception:  # noqa: BLE001
+        return set()
+    return {h["operation"] for h in hist if h["enabled"]}
+
+
 def lacking_modules(xmp_text: Optional[str]) -> List[str]:
     """The modules the edit turns on that the engine does not have (empty: none, or it cannot tell)."""
     have = engine_modules()
     if not have or not xmp_text:
         return []
-    from . import xmp as xmp_mod
+    return sorted(m for m in edit_modules(xmp_text) if m not in have)
+
+
+# ---------------------------------------------------------------- spektrafilm's film data
+# 19 Dec 2026, second cause of Tom's colour previews: his black-and-white look is darktable's spektrafilm (film
+# emulation), and that module needs a spectral data pack that darktable downloads apart from itself (from
+# github.com/darktable-org/darktable-spektrafilm, into <user data dir>/darktable/spektrafilm/packs/<lut hash>/). The
+# engine on the NAS had none, so the module passed the photo through and the film's B&W never happened. LPL now
+# fetches the packs the manifest lists (sha256-checked, ~8 MB) into <data>/nas-worker/xdg and runs the engine with
+# XDG_DATA_HOME there. An edit that uses spektrafilm while no pack can be had fails, it is not rendered in colour.
+SPEKTRA_URL = os.environ.get("LPL_SPEKTRAFILM_URL",
+                             "https://raw.githubusercontent.com/darktable-org/darktable-spektrafilm/main")
+SPEKTRA_RECHECK_S = 24 * 3600
+_spektra: Dict[str, Any] = {"checked": 0.0, "error": None}
+_spektra_lock = threading.Lock()
+
+
+def engine_data_home() -> Path:
+    """The engine's XDG_DATA_HOME: darktable's user data dir is <this>/darktable."""
+    return config.data_dir / "nas-worker" / "xdg"
+
+
+def _spektra_root() -> Path:
+    return engine_data_home() / "darktable" / "spektrafilm"
+
+
+def _spektra_have() -> bool:
+    packs = _spektra_root() / "packs"
     try:
-        hist = xmp_mod.parse(xmp_text.encode("utf-8", "replace"))["history"]
-    except Exception:  # noqa: BLE001
-        return []
-    return sorted({h["operation"] for h in hist if h["enabled"] and h["operation"] not in have})
+        return any((d / "pack.json").is_file() for d in packs.iterdir())
+    except OSError:
+        return False
+
+
+def _fetch(url: str, timeout: float = 60) -> bytes:
+    import urllib.request
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return r.read()
+
+
+def ensure_spektrafilm() -> Optional[str]:
+    """Make sure spektrafilm's data packs are where the engine looks. None when they are there, else why not.
+    The manifest is read again at most once a day; a pack already there is kept when GitHub cannot be reached."""
+    import hashlib
+    with _spektra_lock:
+        have = _spektra_have()
+        if have and time.time() - _spektra["checked"] < SPEKTRA_RECHECK_S:
+            return None
+        try:
+            manifest = json.loads(_fetch(SPEKTRA_URL + "/manifest.json").decode("utf-8"))
+            packs = manifest.get("packs") or []
+            if not packs:
+                raise ValueError("the manifest lists no pack")
+            for pk in packs:
+                h = str(pk["lut_hash"]).lower()
+                if not h or any(c not in "0123456789abcdef" for c in h):
+                    raise ValueError("bad pack id %r" % h)
+                dest = _spektra_root() / "packs" / h
+                base = str(pk.get("base") or "").strip("/")
+                for f in pk.get("files") or []:
+                    rel = Path(str(f["path"]))
+                    if rel.is_absolute() or ".." in rel.parts:
+                        raise ValueError("bad file path %r" % f["path"])
+                    out = dest / rel
+                    if out.is_file() and out.stat().st_size == int(f.get("size", -1)):
+                        continue  # sizes match: assume it is the one already checked
+                    data = _fetch("%s/%s/%s" % (SPEKTRA_URL, base, rel.as_posix()), timeout=300)
+                    if hashlib.sha256(data).hexdigest() != str(f["sha256"]).lower():
+                        raise ValueError("%s did not match its checksum" % rel.as_posix())
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = out.with_name(out.name + ".part")
+                    tmp.write_bytes(data)
+                    os.replace(tmp, out)
+                log.info("NAS: spektrafilm data pack %s ready", h)
+            _spektra.update(checked=time.time(), error=None)
+            return None
+        except Exception as e:  # noqa: BLE001
+            log.warning("NAS: spektrafilm data not fetched: %s", e)
+            _spektra["checked"] = time.time() - SPEKTRA_RECHECK_S + 600  # try again in 10 minutes
+            if _spektra_have():
+                return None
+            _spektra["error"] = str(e)
+            return "darktable's film data for spektrafilm could not be downloaded to the NAS (%s)" % e
+
+
+def engine_env() -> Dict[str, str]:
+    d = engine_data_home()
+    d.mkdir(parents=True, exist_ok=True)
+    return dict(os.environ, XDG_DATA_HOME=str(d))
 
 
 def lut_folder() -> Optional[Path]:
@@ -847,6 +942,11 @@ class Worker:
                     self._result(jid, pid, prog, False, "the edit uses %s, which darktable on the NAS (%s) does not have: "
                                  "render it on a PC" % (", ".join(lack), info.get("darktable_version") or "engine"))
                     continue
+                if "spektrafilm" in edit_modules(xmp_text):
+                    why = ensure_spektrafilm()
+                    if why:  # without its data the film look (often black and white) would be left out
+                        self._result(jid, pid, prog, False, why + ": render it on a PC")
+                        continue
             it = {"id": pid, "raw": str(src), "xmp": xmp}
             if kind == "render":
                 it["out"] = str(tmp / ("%d.jpg" % pid))
@@ -870,7 +970,7 @@ class Worker:
         n_total = max(prog["total"], 1)
         base_done = prog["done"]
         p = subprocess.Popen(polite() + cmd + _common_args() + ["-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True, start_new_session=True)
+                             stderr=subprocess.PIPE, text=True, start_new_session=True, env=engine_env())
         with self.lock:
             self.proc = p
         err_tail: List[str] = []
