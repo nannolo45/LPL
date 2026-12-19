@@ -38,7 +38,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from queue import Empty, Queue
 
-VERSION = "0.3.2"  # 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
+VERSION = "0.3.3"  # 0.3.3 (19 Dec 2026): a crash in a console window is shown and held, and logged; 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
 # What this agent can do beyond the first protocol, announced in every heartbeat (docs/devices-stop-estimate.md):
 # batch = reports how far each edit job is; cancel = stops a job or leaves out photos when the heartbeat answer
 # says so; open = honours "open": false in an edit job (copy the photos, do not open darktable);
@@ -3054,5 +3054,31 @@ def main():
     Agent(cfg).run(once=a.once)
 
 
+def main_safe():
+    """main(), but a crash is written to the agent log and, in a console window (lpl-agent.exe, setup), shown and held
+    until Enter: a console that closed at once left nothing to read (Tom, 19 Dec 2026)."""
+    try:
+        main()
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException:
+        import traceback
+        text = traceback.format_exc()
+        try:
+            data_dir().mkdir(parents=True, exist_ok=True)
+            with open(LOG_FILE, "a", encoding="utf-8") as f:
+                f.write("%s CRASH\n%s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
+        except OSError:
+            pass
+        if sys.stderr:
+            sys.stderr.write("\nThe LightPhotoLibrary agent stopped with an error:\n%s\nAlso written in %s\n" % (text, LOG_FILE))
+        if sys.stdin and sys.stdin.isatty():
+            try:
+                input("Press Enter to close")
+            except (EOFError, OSError):
+                pass
+        sys.exit(1)
+
+
 if __name__ == "__main__":
-    main()
+    main_safe()
