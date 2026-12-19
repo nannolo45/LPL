@@ -308,3 +308,52 @@ def test_never_writes_data_db_unless_surely_closed(agent_mod, base_url, fresh, t
     assert agent_mod.data_db_locked(pb) is False
     b.shared.tick()
     assert b.shared.update is None and rows(pb, "SELECT name FROM presets") == [("bright",)]
+
+
+def test_one_failed_upload_does_not_stop_the_others_newest_first_and_status(agent_mod, base_url, fresh, tmp_path, monkeypatch):
+    """Tom, 19 Dec 2026: the newest imported styles never reached LPL. One upload that timed out ended the whole pass,
+    and uploads went oldest first, so the newest were always the ones left behind."""
+    Dt.running = False
+    a, path = make_agent(agent_mod, base_url, tmp_path, monkeypatch)
+    item = (1, 6, "exposure", b"\x00\x00\x80\x3f", 1, None, 14, 0, "", 0)
+    for n in ("old style", "slow style", "newest style"):
+        add_style(path, n, [item])
+    real, order = a.srv.json, []
+
+    def flaky(method, p, body=None, timeout=30):
+        if method == "PUT" and body and body.get("name"):
+            order.append(body["name"])
+            if body["name"] == "slow style":
+                raise TimeoutError("timed out")
+        return real(method, p, body, timeout)
+    monkeypatch.setattr(a.srv, "json", flaky)
+    a.shared.tick(force=True)
+    assert order == ["newest style", "slow style", "old style"]
+    assert sorted(server_items(fresh)) == ["newest style", "old style"]
+    st = a.shared.status
+    assert (st["found"], st["sent"], st["failed"]) == (3, 2, 1) and "slow style" in st["error"] and "timed out" in st["error"]
+    beat(a)
+    dev = devices(fresh, "pc-shared-agent")
+    assert dev["status"]["failed"] == 1 and "slow style" in dev["status"]["error"]
+    monkeypatch.setattr(a.srv, "json", real)  # LPL answers again: the next pass sends what was left
+    a.shared.sync_pass()
+    assert sorted(server_items(fresh)) == ["newest style", "old style", "slow style"]
+    assert (a.shared.status["sent"], a.shared.status["failed"], a.shared.status["error"]) == (1, 0, None)
+
+
+def test_lpl_unreachable_ends_the_pass_after_three_network_errors(agent_mod, base_url, fresh, tmp_path, monkeypatch):
+    Dt.running = False
+    a, path = make_agent(agent_mod, base_url, tmp_path, monkeypatch)
+    for i in range(6):
+        add_style(path, "s%d" % i, [(1, 6, "exposure", bytes([i]), 1, None, 14, 0, "", 0)])
+    real, tries = a.srv.json, []
+
+    def down(method, p, body=None, timeout=30):
+        if method == "PUT" and body and body.get("name"):
+            tries.append(body["name"])
+            raise ConnectionResetError("connection reset")
+        return real(method, p, body, timeout)
+    monkeypatch.setattr(a.srv, "json", down)
+    a.shared.sync_pass()
+    assert len(tries) == 3 and a.shared.status["failed"] == 3
+    assert server_items(fresh) == {}

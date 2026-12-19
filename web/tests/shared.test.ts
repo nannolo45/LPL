@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { conflictChoices, kindText, overviewItems, updateLabel, updateNote, updatePayload, waitingLine, whatText } from '../src/shared.ts'
+import { conflictChoices, kindText, overviewItems, statusLine, updateLabel, updateNote, updatePayload, waitingLine, whatText } from '../src/shared.ts'
 
 const w = (id: number, what: 'new' | 'changed' | 'deleted') => ({ id, what })
 test('device line: PCs count what waits, the phone updates from the app', () => {
@@ -37,4 +37,14 @@ test('note says darktable must be closed', () => {
 test('overview hides deletions nobody is offered any more', () => {
   const items = [{ id: 1, deleted: true, devices: { a: 'absent' } }, { id: 2, deleted: true, devices: { a: 'waiting' } }, { id: 3, deleted: false, devices: {} }] as any
   assert.deepEqual(overviewItems({ items }).map((i: any) => i.id), [2, 3])
+})
+
+test('a PC\'s last check: counts, and why something could not be sent', () => {
+  const when = (t: number) => `t${t}`
+  assert.equal(statusLine(null, when), null)
+  assert.deepEqual(statusLine({ at: 5, found: 214, sent: 0, failed: 0, error: null }, when), { text: 'Last check t5 · 214 in darktable here', problem: null })
+  const s = statusLine({ at: 5, found: 214, sent: 3, failed: 2, error: '“Film|Portra” could not be sent: timed out' }, when)!
+  assert.equal(s.text, 'Last check t5 · 214 in darktable here · 3 sent · 2 could not be sent')
+  assert.match(s.problem!, /Portra.*and 1 more; see the agent log/)
+  assert.equal(statusLine({ at: 5, found: null, sent: 0, failed: 0, error: "darktable's database could not be read: locked" }, when)!.problem, "darktable's database could not be read: locked")
 })

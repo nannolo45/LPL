@@ -9,7 +9,7 @@ import { fmtWhen } from '../edits'
 import { Chevron, FoldSection, useShowMore } from './DevicesBits'
 import {
   conflictChoices, DeleteChoice, DOTS, kindText, lastChange, overviewItems, SharedDevice, SharedOverview,
-  updateLabel, updateNote, updatePayload, waitingLine, whatText,
+  statusLine, updateLabel, updateNote, updatePayload, waitingLine, whatText,
 } from '../shared'
 import { sharedApi } from '../sharedApi'
 
@@ -77,6 +77,7 @@ function DeviceShared({ d, phone, reload, now }: { d: SharedDevice; phone: boole
       {d.conflicts.map(conflictRow)}
     </div>
   )
+  const stl = d.phone ? null : statusLine(d.status, t => fmtWhen(t, now))
   return (
     <div className={'devcard sharedcard' + (open ? ' open' : '') + (phone ? ' m' : '')}>
       <button className="devfold" aria-expanded={open} onClick={() => setOpen(!open)} disabled={d.phone || n === 0}>
@@ -95,6 +96,8 @@ function DeviceShared({ d, phone, reload, now }: { d: SharedDevice; phone: boole
         )}
       </>}
       {!open && d.job && <div className="small muted">{updateNote(d)}</div>}
+      {stl && <div className="small muted">{stl.text}</div>}
+      {stl?.problem && <div className="small sharedwarn">{stl.problem}</div>}
     </div>
   )
 }
