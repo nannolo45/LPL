@@ -51,25 +51,35 @@ export function downloadPhotos(ids: number[], kind: DownloadKind, opts: ZipOpts 
 type FullPrep = { ready: number[]; jobs: number[]; job: { id: number; estimate: { text?: string } } | null }
 const DONE = ['done', 'failed', 'stopped']
 
-/** Full-size JPEGs: the NAS renders the photos that have none of their current edit, then the download starts. The
- *  renders also stay in each photo's Exports, so closing the page loses nothing. */
-export async function downloadFull(ids: number[], toast: (m: string) => void, opts: ZipOpts = {}): Promise<void> {
+/** Who can render full-size JPEGs: the NAS (its engine on) and each online PC whose agent announces `full`
+ *  (19 Dec 2026), PCs first: they are usually much faster. */
+export interface FullDevice { id: string; name: string; nas: boolean }
+export function fullDevices(agents: { id: string; name: string; online: boolean; caps?: string[] }[]): FullDevice[] {
+  const pcs = agents.filter(a => a.id !== 'nas' && a.online && (a.caps || []).includes('full')).map(a => ({ id: a.id, name: a.name || a.id, nas: false }))
+  const nas = agents.filter(a => a.id === 'nas' && (a.caps || []).includes('export')).map(a => ({ id: a.id, name: a.name || 'NAS', nas: true }))
+  return [...pcs, ...nas]
+}
+
+/** Full-size JPEGs: the NAS, or the PC named by `device`, renders the photos that have none of their current edit,
+ *  then the download starts. The renders also stay in each photo's Exports, so closing the page loses nothing. */
+export async function downloadFull(ids: number[], toast: (m: string) => void, opts: ZipOpts = {}, device?: FullDevice): Promise<void> {
   if (!ids.length) return
   let r: FullPrep
-  try { r = await call<FullPrep>('POST', '/api/download/full', { ids }) } catch (e: any) { toast(e.message); return }
+  try { r = await call<FullPrep>('POST', '/api/download/full', { ids, device: device?.id }) } catch (e: any) { toast(e.message); return }
   if (r.job) {
     const n = ids.length - r.ready.length, about = r.job.estimate?.text
-    toast(`The NAS is rendering ${n} full-size JPEG${n > 1 ? 's' : ''}${about ? ` (${about})` : ''}. The download starts when ${n > 1 ? 'they are' : 'it is'} ready.`)
+    const who = device && !device.nas ? device.name : 'The NAS'
+    toast(`${who} is rendering ${n} full-size JPEG${n > 1 ? 's' : ''}${about && about !== `on ${device?.name}` ? ` (${about})` : ''}. The download starts when ${n > 1 ? 'they are' : 'it is'} ready.`)
     let failed = 0
     for (const jid of r.jobs) {
       for (;;) {
         await new Promise(res => setTimeout(res, 3000))
         let st: { status: string; failed: number }
-        try { st = await call('GET', `/api/nas/jobs/${jid}`) } catch { continue }
+        try { st = await call('GET', `/api/download/jobs/${jid}`) } catch { continue }
         if (DONE.includes(st.status)) { failed += st.failed || (st.status === 'done' ? 0 : 1); break }
       }
     }
-    if (failed && failed >= n && !r.ready.length) { toast('The NAS could not render the full-size JPEG' + (n > 1 ? 's' : '') + ': see the NAS job on the Devices page.'); return }
+    if (failed && failed >= n && !r.ready.length) { toast(`${who} could not render the full-size JPEG` + (n > 1 ? 's' : '') + ': see the Devices page.'); return }
   }
   downloadPhotos(ids, 'full', opts)
 }
@@ -93,10 +103,10 @@ export const nasExports = (agents: { id: string; caps?: string[] }[]) =>
 
 /** Download every photo of a series (or a series folder) in the series' order, as one zip named after it with
  *  numbered files. `ids` come from the caller (the series' photos in custom order). */
-export async function downloadSeries(ids: number[], name: string, kind: DownloadKind, toast: (m: string) => void): Promise<void> {
+export async function downloadSeries(ids: number[], name: string, kind: DownloadKind, toast: (m: string) => void, device?: FullDevice): Promise<void> {
   if (!ids.length) { toast('No photos in it to download'); return }
   const opts = { name: seriesZipName(name, kind), numbered: true }
-  if (kind === 'full') { await downloadFull(ids, toast, opts); return }
+  if (kind === 'full') { await downloadFull(ids, toast, opts, device); return }
   if (ids.length === 1) { downloadPhotos(ids, kind); return }
   downloadPhotos(ids, kind, opts)
 }

@@ -1275,7 +1275,7 @@ def heartbeat(request: Request, body: Dict[str, Any] = Body(...)):
                               (aid, now - config.job_retry_seconds, JOB_MAX_HANDOUTS - 1)).fetchall()
         out = []
         for j in jobs:
-            if config.host and aid == config.host_agent and j["kind"] != "render":
+            if config.host and aid == config.host_agent and j["kind"] not in ("render", "export"):
                 # an unaddressed job taken by the hosting PC's own agent: its photos are already there, so darktable
                 # opens the originals in place; no copy of the host's photos onto the host
                 c.execute("UPDATE jobs SET status='done', taken=?, ended=?, agent_id=? WHERE id=?", (now, now, aid, j["id"]))

@@ -418,7 +418,7 @@ def darktable_version(cfg: dict):
 _DT_VERSION = {}
 
 
-def render_preview(cfg: dict, raw: Path, xmp: Path, out: Path, timeout=300) -> None:
+def render_preview(cfg: dict, raw: Path, xmp: Path, out: Path, timeout=300, size=RENDER_SIZE, quality=None) -> None:
     """darktable's rendering of raw with the edit in xmp, as a JPEG of at most 1920 px: what LPL shows as the preview.
     darktable-cli runs with a copy of darktable's settings (darktablerc: LUT folder, OpenCL; data.db: styles and
     presets) in a folder of its own, so it never waits for, or locks, the darktable that may be open."""
@@ -437,8 +437,10 @@ def render_preview(cfg: dict, raw: Path, xmp: Path, out: Path, timeout=300) -> N
             out.unlink()
         # --hq false: processed at about the output size instead of full size and scaled down (a preview, about
         # twice as fast; measured with darktable 4.6)
-        args = cmd + [str(raw), str(xmp), cli_out(out), "--width", str(RENDER_SIZE), "--height", str(RENDER_SIZE),
-                      "--hq", "false", "--core", "--configdir", str(tmp), "--library", ":memory:"]
+        # size 0: full size, in high quality (a download, 19 Dec 2026), with the JPEG quality asked for
+        dims = ["--width", str(size), "--height", str(size), "--hq", "false"] if size else ["--hq", "true"]
+        conf = ["--conf", "plugins/imageio/format/jpeg/quality=%d" % quality] if quality else []
+        args = cmd + [str(raw), str(xmp), cli_out(out)] + dims + ["--core", "--configdir", str(tmp), "--library", ":memory:"] + conf
         r = subprocess.run(args, capture_output=True, text=True, timeout=timeout,
                            **({"creationflags": NO_WINDOW} if IS_WIN else {}))
         said = (r.stderr or "") + (r.stdout or "")
@@ -1727,7 +1729,7 @@ class Agent:
     def heartbeat_body(self):
         self.reread_name()
         return {"id": self.cfg["id"], "name": self.cfg["name"], "machine": machine_id(), "os": platform.system().lower(),
-                "state": self.state(), "caps": [c for c in CAPS if c != "shared" or self.shared.enabled] + (["render"] if self.renderer.available() else []),
+                "state": self.state(), "caps": [c for c in CAPS if c != "shared" or self.shared.enabled] + (["render", "full"] if self.renderer.available() else []),
                 "transfers": self.transfers()}
 
     def reread_name(self):
@@ -1860,6 +1862,11 @@ class Agent:
                 mode = (job.get("payload") or {}).get("mode") or "failed"
                 for i in ids:
                     self.forget(i, mode)
+            elif kind == "export":  # full-size JPEGs for a download in LPL (19 Dec 2026)
+                if job["id"] in self.render_seen:
+                    return
+                self.render_seen.add(job["id"])
+                status = self.full_job(ids, job["id"], job.get("payload") or {}) or "done"
             elif kind == "render":
                 if job["id"] in self.render_seen:
                     return  # handed out again while this run still has it: the first one reports
@@ -2098,11 +2105,51 @@ class Agent:
         except OSError:
             pass
 
-    def render_source(self, pid, tmp_root: Path) -> dict:
+    def full_job(self, ids, jid, payload):
+        """Full-size JPEGs of these photos for a download in LPL (the version `cover` of each, quality from the
+        options): each original and XMP is fetched (or the working-set copy used), rendered at full size with
+        darktable-cli and posted to /api/jobs/{jid}/full/{id}; one that fails is said there too, so the download
+        does not wait for it. Stops when LPL stops the job."""
+        note_running_darktable(self.cfg)
+        version = int(payload.get("cover") or 0)
+        quality = int((payload.get("options") or {}).get("quality") or 95)
+        tmp_root = data_dir() / "render" / ("full-%s" % jid)
+        done = failed = 0
+        try:
+            for n, pid in enumerate(ids):
+                if jid in self.cancel_jobs or jid in getattr(self, "stop_render", ()):
+                    return "stopped"
+                self.message = "Full-size JPEGs for a download: %d of %d" % (n + 1, len(ids))
+                src = None
+                try:
+                    src = self.render_source(pid, tmp_root, version)
+                    out = tmp_root / ("%s-full.jpg" % pid)
+                    render_preview(self.cfg, src["raw"], src["xmp"], out, timeout=900, size=0, quality=quality)
+                    self.srv.upload("/api/jobs/%s/full/%s" % (jid, pid), out.read_bytes(), "image/jpeg")
+                    done += 1
+                    log.info("full-size JPEG of %s sent", src.get("name") or pid)
+                except Exception as e:
+                    failed += 1
+                    log.warning("full-size JPEG of %s not made: %s", pid, e)
+                    try:
+                        self.srv.upload("/api/jobs/%s/full/%s?failed=%s" % (jid, pid, urllib.parse.quote(str(e)[:300] or "failed")),
+                                        b"", "application/octet-stream")
+                    except Exception:
+                        pass
+                finally:
+                    if src and src.get("tmp"):
+                        shutil.rmtree(src["tmp"], ignore_errors=True)
+        finally:
+            shutil.rmtree(tmp_root, ignore_errors=True)
+            self.message = "Full-size JPEGs: %d made%s" % (done, ", %d failed" % failed if failed else "")
+        return "failed" if failed and not done else "done"
+
+    def render_source(self, pid, tmp_root: Path, version: int = 0) -> dict:
         """One photo to render: its working-set copy, or its original and XMP downloaded as <id>.<ext> (+ .xmp, the
-        sidecar name darktable-cli looks for) into a folder of its own."""
+        sidecar name darktable-cli looks for) into a folder of its own. version: the edit of that version (its own
+        XMP from LPL; the working-set copy holds version 0)."""
         it = self.items.get(pid)
-        if it and Path(it["local_path"]).is_file() and Path(it["local_path"] + ".xmp").is_file():
+        if not version and it and Path(it["local_path"]).is_file() and Path(it["local_path"] + ".xmp").is_file():
             return {"pid": pid, "name": it.get("filename") or pid, "raw": Path(it["local_path"]),
                     "xmp": Path(it["local_path"] + ".xmp"), "tmp": None}
         name = self.photo_name(pid)
@@ -2113,7 +2160,7 @@ class Agent:
         raw = d / ("%s%s" % (pid, ext))
         xmp = d / ("%s%s.xmp" % (pid, ext))
         self.srv.download("/api/photos/%s/original" % pid, raw)
-        self.srv.download("/api/photos/%s/xmp" % pid, xmp)
+        self.srv.download("/api/photos/%s/xmp%s" % (pid, "?version=%d" % version if version else ""), xmp)
         return {"pid": pid, "name": name, "raw": raw, "xmp": xmp, "tmp": d}
 
     def photo_name(self, pid) -> str:
