@@ -487,6 +487,9 @@ def test_full_size_download_rendered_on_a_pc(clean, base_url, agent_mod, fake_dt
     from lpl import download
     a = agent_mod.Agent({"id": "pc-full", "name": "Desktop", "server": base_url, "password": "", "auto_sync_seconds": 0,
                          "darktable": fake_dt["darktable"], "darktable_configdir": fake_dt["darktable_configdir"]})
+    with db.write_lock:  # results of other tests' jobs (job ids start again with a clean database)
+        db.conn().execute("DELETE FROM nas_results")
+        db.conn().commit()
     hb = a.heartbeat_body()
     assert "full" in hb["caps"]
     a.take(clean.post("/api/agents/heartbeat", json=hb).json())
