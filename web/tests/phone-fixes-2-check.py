@@ -2,6 +2,7 @@
 """Rendered check of docs/phone-fixes-2.md on a 390 px Android phone: Folders search, tab name and mosaic; library
 Undo (toast + Undo/Redo pair); board frame handles, Fit to photos, zoom down to 5%, Undo; Strip's slim selection
 bar and its Undo. Usage: python web/tests/phone-fixes-2-check.py [shots dir] (after `npm run build`)."""
+import re
 import importlib.util
 import json
 import os
@@ -79,7 +80,7 @@ def main(py: str, shots: Path) -> None:
             assert call("GET", "/api/photos/%d" % ids[0])["rating"] == 4
             # 2, 3: board: big handles, Fit to photos, resize, zoom to 5%, Undo
             ph.locator(".mtabs button", has_text="Series").click(); ph.wait_for_timeout(700)
-            ph.locator(".card").filter(has_text="Harbour walk").get_by_role("button", name="Board").click(); ph.wait_for_timeout(1500)
+            ph.locator(".card").filter(has_text="Harbour walk").get_by_role("button", name=re.compile(r"^Open (board|strip)$")).click(); ph.wait_for_timeout(1500)
             ph.locator(".frame .fl").first.click(); ph.wait_for_timeout(500)
             assert ph.locator(".frame .fh").count() == 8 and ph.locator(".frame .fh.se").bounding_box()["width"] == 40
             shot("04-frame-handles")

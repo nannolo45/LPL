@@ -75,6 +75,21 @@ def test_zip_of_jpegs_and_one_jpeg(client):
             lb.write_bytes(keep)
 
 
+def test_series_zip_numbered_in_given_order(client):
+    """A series' download (19 Dec 2026): the files are numbered in the order the ids came (the series' order) and the
+    zip carries the series' name."""
+    rows = _ids()
+    a, b, c = rows[0], rows[1], rows[2]
+    r = client.post("/api/download", data={"ids": "%d,%d,%d" % (c["id"], a["id"], b["id"]), "kind": "original",
+                                           "name": "Grecia (originals)", "numbered": "1"})
+    z = _zip(r)
+    names = [n for n in z.namelist() if not n.endswith(".xmp")]
+    assert names == ["01 " + c["filename"], "02 " + a["filename"], "03 " + b["filename"]]
+    assert "Grecia%20%28originals%29.zip" in r.headers["content-disposition"]
+    plain = _zip(client.post("/api/download", data={"ids": "%d,%d" % (a["id"], b["id"]), "kind": "original"}))
+    assert a["filename"] in plain.namelist()
+
+
 def test_bad_requests(client):
     assert client.get("/api/download", params={"ids": "", "kind": "original"}).status_code == 400
     assert client.get("/api/download", params={"ids": "1", "kind": "tiff"}).status_code == 400

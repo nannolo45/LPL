@@ -1321,3 +1321,5 @@ body.phone-ui {
 .notice.fresh { background: rgba(255,255,255,.08); }
 .notice.warn { border-left-color: #e0a040; }
 .notice.error { border-left-color: #e5484d; }
+/* the phone's series card: a small download button after "Open board" and "See in Library" (19 Dec 2026) */
+.card .mcard-dl { flex: none; min-width: 48px; padding: 0 12px; display: inline-flex; align-items: center; justify-content: center; }
