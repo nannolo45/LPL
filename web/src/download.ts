@@ -60,6 +60,9 @@ export function fullDevices(agents: { id: string; name: string; online: boolean;
   return [...pcs, ...nas]
 }
 
+/** "Download 3 full-size JPEGs (zip) · render on Desktop": one entry per device that can render them (19 Dec 2026). */
+export const fullOnLabel = (n: number, d: FullDevice) => `${downloadLabel('full', n)} · render on ${d.nas ? 'the NAS' : d.name}`
+
 /** Full-size JPEGs: the NAS, or the PC named by `device`, renders the photos that have none of their current edit,
  *  then the download starts. The renders also stay in each photo's Exports, so closing the page loses nothing. */
 export async function downloadFull(ids: number[], toast: (m: string) => void, opts: ZipOpts = {}, device?: FullDevice): Promise<void> {
