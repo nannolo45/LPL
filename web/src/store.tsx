@@ -161,6 +161,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     window.clearTimeout(toastTimer.current)
     toastTimer.current = window.setTimeout(() => { setToastMsg(''); setToastAct(null) }, act ? 6000 : 3200)
   }, [])
+  // a message from code outside React (download.ts: a download link that could not be made)
+  useEffect(() => {
+    const on = (e: Event) => toast(String((e as CustomEvent).detail || ''))
+    window.addEventListener('lpl-toast', on)
+    return () => window.removeEventListener('lpl-toast', on)
+  }, [toast])
 
   const reload = useCallback(() => {
     const id = ++reqId.current
