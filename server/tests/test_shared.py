@@ -22,6 +22,8 @@ def c(clean):
         for t in ("shared_items", "shared_candidates", "shared_state", "shared_agents"):
             db.conn().execute("DELETE FROM %s" % t)
         db.conn().execute("DELETE FROM settings WHERE key='pref.settings'")
+        # these tests are about taking in by hand (Update); "devices follow LPL's copy" has its own tests
+        db.conn().execute("INSERT INTO settings(key,value) VALUES('pref.settings', ?)", (json.dumps({"sharedAuto": False}),))
         db.conn().commit()
     for a in (PC, PC2, PHONE):
         assert clean.post("/api/agents/heartbeat", json=a).status_code == 200
@@ -177,7 +179,7 @@ def test_newest_wins_is_decided_at_put(c):
     # a PC's own policy in the state is ignored; LPL's setting counts
     state(c, PC2, {}, policy="newest")
     assert put(c, PC2, preset(params="44"), base_rev=1, changed_at=9000).status_code == 409
-    c.put("/api/prefs/settings", json={"value": {"sharedPolicy": "newest"}})
+    c.put("/api/prefs/settings", json={"value": {"sharedPolicy": "newest", "sharedAuto": False}})
     r = put(c, PC2, preset(params="55"), base_rev=1, changed_at=9000).json()
     assert r["decided"] == "mine" and r["rev"] == 4
     assert c.get("/api/shared/devices").json()["policy"] == "newest"
@@ -288,7 +290,7 @@ def test_delete_carries_changed_at_for_newest_wins(c):
     a = put(c, PC, preset(), changed_at=1000).json()
     put(c, PC2, preset())
     put(c, PC, preset(params="11"), base_rev=1, changed_at=3000)
-    c.put("/api/prefs/settings", json={"value": {"sharedPolicy": "newest"}})
+    c.put("/api/prefs/settings", json={"value": {"sharedPolicy": "newest", "sharedAuto": False}})
     old = c.delete("/api/shared/%d?agent=%s&base_rev=1&changed_at=2000" % (a["id"], PC2["id"])).json()
     assert old["decided"] == "theirs" and c.get("/api/shared/%d" % a["id"]).json()["deleted"] is False
     new = c.delete("/api/shared/%d?agent=%s&base_rev=1&changed_at=4000" % (a["id"], PC2["id"])).json()
@@ -299,3 +301,64 @@ def test_devices_page_names_the_module(c):
     put(c, PC, preset())
     it = c.get("/api/shared/devices").json()["items"][0]
     assert it["operation"] == "channelmixerrgb" and it["module"] == "color calibration"
+
+
+# ---------------------------------------------------------------- devices follow LPL's copy (Tom, 19 Dec 2026)
+def auto(c, on=True):
+    assert c.put("/api/prefs/settings", json={"value": {"sharedAuto": on}}).status_code == 200
+
+
+def shared_jobs(agent):
+    return [dict(r) for r in db.conn().execute("SELECT * FROM jobs WHERE agent_id=? AND kind='shared-update' ORDER BY id", (agent["id"],))]
+
+
+def test_auto_is_on_unless_turned_off_and_phones_hear_it(c):
+    with db.write_lock:
+        db.conn().execute("DELETE FROM settings WHERE key='pref.settings'")
+        db.conn().commit()
+    assert shared.auto_on()
+    assert c.get("/api/shared?agent=%s" % PHONE["id"]).json()["auto"] is True
+    assert c.get("/api/shared/devices").json()["auto"] is True
+    auto(c, False)
+    assert "auto" not in c.get("/api/shared?agent=%s" % PHONE["id"]).json()
+
+
+def test_auto_gives_a_pc_a_job_for_new_and_changed_not_deletions(c):
+    auto(c)
+    w = put(c, PC2, preset("warm")).json()
+    cold = put(c, PC2, preset("cold", params="00000040")).json()
+    state(c, PC, {cold["id"]: {"rev": 1, "state": "ok"}})  # the PC has "cold" already
+    c.delete("/api/shared/%d?agent=%s&base_rev=1" % (cold["id"], PC2["id"]))
+    r = c.post("/api/agents/heartbeat", json=PC).json()
+    jobs = [j for j in r["jobs"] if j["kind"] == "shared-update"]
+    assert len(jobs) == 1 and jobs[0]["payload"]["ids"] == [w["id"]] and jobs[0]["payload"]["delete"] == []
+    assert ("cold", "deleted") in waiting(c, PC)[0]  # the removal is still offered on the Devices page
+    c.post("/api/agents/heartbeat", json=PC)
+    assert len(shared_jobs(PC)) == 1  # not a second one while the first is held
+    assert shared_jobs(PHONE) == []   # the phone takes in by itself, from its own list
+
+
+def test_auto_waits_ten_minutes_after_a_failed_update(c):
+    auto(c)
+    put(c, PC2, preset("warm"))
+    jid = [j for j in c.post("/api/agents/heartbeat", json=PC).json()["jobs"] if j["kind"] == "shared-update"][0]["id"]
+    with db.write_lock:
+        db.conn().execute("UPDATE jobs SET status='failed', ended=? WHERE id=?", (__import__("time").time(), jid))
+        db.conn().commit()
+    c.post("/api/agents/heartbeat", json=PC)
+    assert len(shared_jobs(PC)) == 1
+    with db.write_lock:
+        db.conn().execute("UPDATE jobs SET ended=ended-601 WHERE id=?", (jid,))
+        db.conn().commit()
+    c.post("/api/agents/heartbeat", json=PC)
+    assert len(shared_jobs(PC)) == 2
+
+
+def test_auto_means_newest_wins_for_every_device(c):
+    auto(c)
+    a = put(c, PC, preset("warm"), changed_at=1000.0).json()
+    put(c, PC2, preset("warm"), base_rev=0)  # same content: merged
+    r = put(c, PHONE, preset("warm", params="00000040"), base_rev=0, changed_at=2000.0)
+    assert r.status_code == 200 and r.json()["decided"] == "mine"
+    r = put(c, PC2, preset("warm", params="00004040"), base_rev=a["rev"], changed_at=1500.0)
+    assert r.status_code == 200 and r.json()["decided"] == "theirs"

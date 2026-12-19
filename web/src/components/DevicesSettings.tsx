@@ -80,7 +80,21 @@ function AutoRender() {
 function SharedPolicy() {
   const st: Settings = useSettings()
   const label = 'Same item changed on two devices'
-  return (
+  const autoLabel = "Devices follow LPL's copy"
+  const follow = (
+    <div className="setrow">
+      <div className="col" style={{ gap: 2, minWidth: 0, flex: '1 1 240px' }}>
+        <span className="small">{autoLabel}</span>
+        <span className="tiny muted">darktable styles, presets and module layouts: every device takes new and changed ones from LPL by itself (a PC when darktable is closed, the phone app when it syncs), and the one changed last wins. A removal is still offered on each device, never applied by itself. Off: you press Update for each device.</span>
+      </div>
+      <div className="seg" role="group" aria-label={autoLabel}>
+        {([[true, 'On'], [false, 'Off']] as [boolean, string][]).map(([v, l]) =>
+          <button key={l} className={st.sharedAuto === v ? 'on' : ''} aria-pressed={st.sharedAuto === v} onClick={() => setSetting('sharedAuto', v)}>{l}</button>)}
+      </div>
+    </div>
+  )
+  if (st.sharedAuto) return follow
+  return (<>{follow}
     <div className="setrow">
       <div className="col" style={{ gap: 2, minWidth: 0, flex: '1 1 240px' }}>
         <span className="small">{label}</span>
@@ -91,7 +105,7 @@ function SharedPolicy() {
           <button key={v} className={st.sharedPolicy === v ? 'on' : ''} aria-pressed={st.sharedPolicy === v} onClick={() => setSetting('sharedPolicy', v)}>{l}</button>)}
       </div>
     </div>
-  )
+  </>)
 }
 
 function DeviceDetails({ a, now }: { a: Agent; now: number }) {
