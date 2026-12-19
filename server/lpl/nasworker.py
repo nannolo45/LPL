@@ -538,6 +538,119 @@ def _refresh_caps() -> None:
     _caps_cache = caps()
 
 
+# ---------------------------------------------------------------- what the NAS's darktable needs to render an edit
+# 19 Dec 2026: Tom's black-and-white edits came out in colour from the NAS. Two causes: the engine had no LUT folder
+# (lut 3D found no file and passed the colours through), and an edit that uses a module this darktable lacks was
+# rendered without it, silently. Now the LUT folder LPL keeps (R19) is laid out for the engine and named in its
+# darktablerc, and a photo whose edit needs a module the engine lacks is not rendered on the NAS: it fails with the
+# module's name, and "render on a PC" can take it.
+LUT_KEY = "plugins/darkroom/lut3d/def_path"
+_modules_cache: Dict[str, Any] = {}
+
+
+def engine_modules() -> Optional[set]:
+    """The processing modules the engine has (its plugins/lib<op>.so), or None when it cannot tell."""
+    d = engine_dir() / "lib" / "darktable" / "plugins"
+    try:
+        key = d.stat().st_mtime
+    except OSError:
+        return None
+    if _modules_cache.get("key") != key:
+        mods = set()
+        for f in d.iterdir():
+            n = f.name
+            if n.startswith("lib") and (n.endswith(".so") or ".so." in n):
+                mods.add(n[3:].split(".so")[0])
+        _modules_cache.update(key=key, mods=mods or None)
+    return _modules_cache.get("mods")
+
+
+def lacking_modules(xmp_text: Optional[str]) -> List[str]:
+    """The modules the edit turns on that the engine does not have (empty: none, or it cannot tell)."""
+    have = engine_modules()
+    if not have or not xmp_text:
+        return []
+    from . import xmp as xmp_mod
+    try:
+        hist = xmp_mod.parse(xmp_text.encode("utf-8", "replace"))["history"]
+    except Exception:  # noqa: BLE001
+        return []
+    return sorted({h["operation"] for h in hist if h["enabled"] and h["operation"] not in have})
+
+
+def lut_folder() -> Optional[Path]:
+    """LPL's LUT files laid out as a folder for the engine (<data>/nas-worker/luts/<path>): each current file as a
+    hard link to its stored content (a copy where links are refused); files removed in LPL go. None: no LUTs."""
+    from . import luts
+    try:
+        rows = db.conn().execute("SELECT path, sha256 FROM lut_files WHERE deleted=0").fetchall()
+    except Exception:  # noqa: BLE001
+        return None
+    root = config.data_dir / "nas-worker" / "luts"
+    if not rows:
+        return None
+    want = {}
+    for r in rows:
+        try:
+            want[luts.clean_path(r["path"])] = r["sha256"]
+        except ValueError:
+            continue
+    for rel, sha in want.items():
+        src, dst = luts.blob_path(sha), root / rel
+        if not src.is_file():
+            continue
+        try:
+            if dst.is_file() and os.path.samefile(src, dst):
+                continue
+        except OSError:
+            pass
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_name(dst.name + ".part")
+        try:
+            if tmp.exists():
+                tmp.unlink()
+            try:
+                os.link(src, tmp)
+            except OSError:
+                shutil.copy2(src, tmp)
+            os.replace(tmp, dst)
+        except OSError as e:
+            log.warning("LUT %s not laid out for the NAS: %s", rel, e)
+    for f in [f for f in root.rglob("*") if f.is_file()]:
+        if f.relative_to(root).as_posix() not in want:
+            try:
+                f.unlink()
+            except OSError:
+                pass
+    return root
+
+
+def set_engine_conf(key: str, value: str) -> None:
+    """One key of the engine's darktablerc (<work>/config/darktablerc), which darktable reads when it starts."""
+    rc = config.data_dir / "nas-worker" / "config" / "darktablerc"
+    rc.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        lines = rc.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    line = "%s=%s" % (key, value)
+    out = [l for l in lines if not l.startswith(key + "=")] + [line]
+    if out != lines:
+        tmp = rc.with_name("darktablerc.part")
+        tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
+        os.replace(tmp, rc)
+
+
+def prepare_engine() -> None:
+    """Before a render or export: the LUT folder, named in the engine's darktablerc."""
+    try:
+        d = lut_folder()
+        if d is not None:
+            set_engine_conf(LUT_KEY, str(d))
+    except Exception:  # noqa: BLE001
+        log.exception("NAS: LUT folder not prepared")
+
+
 def _common_args() -> List[str]:
     work = config.data_dir / "nas-worker"
     work.mkdir(parents=True, exist_ok=True)
@@ -714,9 +827,26 @@ class Worker:
                 continue
             src = scanner.abs_of(r["relpath"])
             xmp = xmps.get(str(pid)) or None
+            xmp_text = xmp
             if not xmp:
                 side = Path(str(src) + ".xmp")
                 xmp = str(side) if side.is_file() else None
+                if xmp:
+                    try:
+                        xmp_text = side.read_text(encoding="utf-8", errors="replace")
+                    except OSError:
+                        xmp_text = None
+            if kind in ("render", "export"):
+                lack = lacking_modules(xmp_text)
+                if lack:  # rendered without them it would look wrong (a black-and-white edit in colour): not here
+                    prog["lacking"].append(pid)
+                    for m in lack:
+                        if m not in prog["lacking_modules"]:
+                            prog["lacking_modules"].append(m)
+                    info = engine_info() or {}
+                    self._result(jid, pid, prog, False, "the edit uses %s, which darktable on the NAS (%s) does not have: "
+                                 "render it on a PC" % (", ".join(lack), info.get("darktable_version") or "engine"))
+                    continue
             it = {"id": pid, "raw": str(src), "xmp": xmp}
             if kind == "render":
                 it["out"] = str(tmp / ("%d.jpg" % pid))
@@ -727,6 +857,8 @@ class Worker:
             items.append(it)
         if not items:
             return "failed" if prog["failed"] else "done"
+        if kind in ("render", "export"):
+            prepare_engine()
         if kind == "render":
             task, opts = "export", {"format": "jpeg", "quality": 90, "max_width": RENDER_SIZE, "max_height": RENDER_SIZE,
                                     "high_quality": False}

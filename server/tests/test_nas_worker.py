@@ -444,3 +444,68 @@ def test_engine_runs_at_lowest_priority(monkeypatch):
     monkeypatch.setenv("LPL_NAS_POLITE", "0")
     assert nasworker.polite() == []
     monkeypatch.setattr(nasworker, "_polite", None)
+
+
+BW_XMP = '''<?xml version="1.0" encoding="UTF-8"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:darktable="http://darktable.sf.net/" darktable:history_end="3">
+<darktable:history><rdf:Seq>
+<rdf:li darktable:num="0" darktable:operation="colorin" darktable:enabled="1" darktable:params="00"/>
+<rdf:li darktable:num="1" darktable:operation="%s" darktable:enabled="1" darktable:params="00"/>
+<rdf:li darktable:num="2" darktable:operation="lut3d" darktable:enabled="1" darktable:params="00"/>
+</rdf:Seq></darktable:history></rdf:Description></rdf:RDF></x:xmpmeta>
+'''
+
+
+def test_render_skips_edits_needing_a_module_the_nas_lacks_and_gets_the_lut_folder(nas, tmp_path, monkeypatch):
+    """19 Dec 2026: black-and-white edits came out in colour from the NAS (no LUT folder; a module it lacks)."""
+    client, nasworker, log = nas
+    from lpl import db, luts, scanner
+    eng = tmp_path / "engine"
+    plug = eng / "lib" / "darktable" / "plugins"
+    plug.mkdir(parents=True)
+    for m in ("colorin", "lut3d", "channelmixerrgb"):
+        (plug / ("lib%s.so" % m)).write_bytes(b"")
+    monkeypatch.setenv("LPL_ENGINE_DIR", str(eng))
+    nasworker._modules_cache.clear()
+    # a LUT in LPL's store
+    sha = "ab" * 32
+    luts.blob_path(sha).parent.mkdir(parents=True, exist_ok=True)
+    luts.blob_path(sha).write_bytes(b"TITLE bw\n")
+    with db.write_lock:
+        db.conn().execute("DELETE FROM lut_files")
+        db.conn().execute("INSERT INTO lut_files(path,sha256,size,seq,changed_at) VALUES('Film/BW 400.cube',?,9,1,0)", (sha,))
+        db.conn().commit()
+    ids = originals()[:2]
+    sides = []
+    for pid, op in zip(ids, ("spektrafilm", "channelmixerrgb")):
+        rel = db.conn().execute("SELECT relpath FROM photos WHERE id=?", (pid,)).fetchone()[0]
+        side = Path(str(scanner.abs_of(rel)) + ".xmp")
+        side.write_text(BW_XMP % op)
+        sides.append(side)
+    try:
+        with db.write_lock:
+            db.conn().execute("UPDATE photos SET edited=1 WHERE id IN (%s)" % ",".join("?" * len(ids)), ids)
+            db.conn().commit()
+        client.post("/api/previews/render", json={"ids": ids, "agent_ids": ["nas"]})
+        jid = run_next(nasworker)
+        st = client.get("/api/nas/jobs/%d" % jid).json()
+        res = {r["photo_id"]: r for r in st["results"]}
+        assert res[ids[0]]["state"] == "failed" and "spektrafilm" in res[ids[0]]["error"]
+        assert res[ids[1]]["state"] == "done"
+        req = requests(log)[-1]["req"]
+        assert [i["id"] for i in req["items"]] == [ids[1]]          # only the one the NAS can render
+        lut = tmp_path / "x"
+        from lpl.config import config
+        lut = config.data_dir / "nas-worker" / "luts" / "Film" / "BW 400.cube"
+        assert lut.read_bytes() == b"TITLE bw\n"
+        rc = (config.data_dir / "nas-worker" / "config" / "darktablerc").read_text()
+        assert "plugins/darkroom/lut3d/def_path=%s" % (config.data_dir / "nas-worker" / "luts") in rc
+    finally:
+        for sdf in sides:
+            sdf.unlink()
+        with db.write_lock:
+            db.conn().execute("UPDATE photos SET edited=0")
+            db.conn().execute("DELETE FROM lut_files")
+            db.conn().commit()
+        nasworker._modules_cache.clear()
