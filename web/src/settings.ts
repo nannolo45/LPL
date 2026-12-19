@@ -37,13 +37,15 @@ export interface Settings {
   exportsFolder: string
   /** R11: the same style, preset or layout changed on a PC and elsewhere: ask (Devices page) or the newest wins */
   sharedPolicy: 'ask' | 'newest'
+  /** R11 (Tom, 19 Dec 2026): every device takes new and changed items from LPL by itself, newest wins; removals still asked */
+  sharedAuto: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   boardPan: 'both', boardWheel: 'scroll', boardTouch: 'pan', boardPhotoDouble: 'darktable',
   boardNumbers: true, boardSnap: false, boardNoteColor: '#f5d76e', boardFrameColor: '', boardZoom: 100, boardZoomPhone: 50,
   boardStrip: true, boardStripSort: 'reading', boardStripDesc: false,
-  devicesAutoOpen: true, devicesEtaInBar: true, devicesAutoMerge: true, exportsFolder: '', sharedPolicy: 'ask',
+  devicesAutoOpen: true, devicesEtaInBar: true, devicesAutoMerge: true, exportsFolder: '', sharedPolicy: 'ask', sharedAuto: true,
 }
 
 let current: Settings = (() => {

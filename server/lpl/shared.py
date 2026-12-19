@@ -106,12 +106,25 @@ def item_hash(body: dict) -> str:
 
 
 # ---------------------------------------------------------------- helpers
-def _policy_pc() -> str:
+def _settings() -> dict:
     try:
         s = json.loads(db.get_setting("pref.settings") or "null")
     except ValueError:
         s = None
-    return "newest" if isinstance(s, dict) and s.get("sharedPolicy") == "newest" else "ask"
+    return s if isinstance(s, dict) else {}
+
+
+def auto_on() -> bool:
+    """LPL's setting "Devices follow LPL's copy" (`sharedAuto`, on unless turned off; Tom, 19 Dec 2026): every device
+    takes new and changed items in by itself (PCs when darktable is closed), the newest change wins a clash, and a
+    deletion is still offered on each device."""
+    return _settings().get("sharedAuto") is not False
+
+
+def _policy_pc() -> str:
+    if auto_on():
+        return "newest"
+    return "newest" if _settings().get("sharedPolicy") == "newest" else "ask"
 
 
 def _agent(c, aid: str):
@@ -125,6 +138,8 @@ def _is_phone(a) -> bool:
 def policy_of(c, aid: str) -> str:
     a = _agent(c, aid)
     if _is_phone(a):
+        if auto_on():
+            return "newest"
         r = c.execute("SELECT policy FROM shared_agents WHERE agent_id=?", (aid,)).fetchone()
         return "newest" if r and r["policy"] == "newest" else "ask"
     return _policy_pc()
@@ -300,7 +315,7 @@ def shared_list(agent: str = "", since: int = 0):
     if agent:
         conf = [{"item_id": k["item_id"], "changed_at": k["changed_at"], "deleted": bool(k["deleted"])}
                 for k in c.execute("SELECT * FROM shared_candidates WHERE agent_id=? ORDER BY item_id", (agent[:80],))]
-    return {"seq": seq, "items": [meta(r) for r in rows], "conflicts": conf}
+    return {"seq": seq, "items": [meta(r) for r in rows], "conflicts": conf, **({"auto": True} if auto_on() else {})}
 
 
 @router.get("/api/shared/devices")
@@ -342,7 +357,7 @@ def shared_devices():
             else:
                 dots[aid] = "absent"
         items.append(dict(ui_meta(r), devices=dots))
-    return {"policy": _policy_pc(), "devices": devices, "items": items}
+    return {"policy": _policy_pc(), "auto": auto_on(), "devices": devices, "items": items}
 
 
 @router.get("/api/shared/{iid:int}")
@@ -511,6 +526,29 @@ def _store_copy(c, prev):
         if ex["hash"] == hsh:
             return ex
         n += 1
+
+
+AUTO_RETRY_AFTER_FAIL = 600  # seconds before a PC gets another automatic update after one failed
+
+
+def auto_update(c, aid: str, caps: List[str], now: float) -> None:
+    """From the heartbeat, when LPL's copy is followed: a PC that shares and has new or changed items waiting gets a
+    shared-update job for them (applied by its agent once darktable is closed). Not while it has one queued or held,
+    not for 10 minutes after one failed; deletions are left for the Devices page. The caller commits."""
+    if not auto_on() or "shared" not in (caps or []):
+        return
+    a = _agent(c, aid)
+    if not a or _is_phone(a) or a["os"] == "nas":
+        return
+    last = c.execute("SELECT status, ended FROM jobs WHERE agent_id=? AND kind='shared-update' ORDER BY id DESC LIMIT 1",
+                     (aid,)).fetchone()
+    if last and (last["status"] in ("queued", "taken")
+                 or (last["status"] == "failed" and now - (last["ended"] or 0) < AUTO_RETRY_AFTER_FAIL)):
+        return
+    ids = [w["id"] for w in waiting_for(c, aid) if w["what"] != "deleted"]
+    if ids:
+        c.execute("INSERT INTO jobs(agent_id,kind,payload,created) VALUES(?,?,?,?)",
+                  (aid, "shared-update", json.dumps({"ids": ids, "delete": [], "keep": [], "auto": True}), now))
 
 
 @router.post("/api/shared/update")

@@ -68,6 +68,8 @@ def fresh(clean):
         for t in ("shared_items", "shared_candidates", "shared_state", "shared_agents"):
             db.conn().execute("DELETE FROM %s" % t)
         db.conn().execute("DELETE FROM settings WHERE key='pref.settings'")
+        # these tests are about taking in by hand (Update); "devices follow LPL's copy" has its own tests
+        db.conn().execute("INSERT INTO settings(key,value) VALUES('pref.settings', ?)", (json.dumps({"sharedAuto": False}),))
         db.conn().commit()
     return clean
 

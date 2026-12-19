@@ -1267,6 +1267,7 @@ def heartbeat(request: Request, body: Dict[str, Any] = Body(...)):
         anyone = "" if body.get("os") == "android" else " OR agent_id IS NULL"
         now = time.time()
         _render_jobs_on_heartbeat(c, aid, state if isinstance(state, dict) else {}, now)
+        shared.auto_update(c, aid, transfers.clean_caps(body.get("caps")) or transfers.caps_of(c, aid), now)
         jobs = c.execute("SELECT * FROM jobs WHERE status='queued' AND (agent_id=?%s) ORDER BY id" % anyone, (aid,)).fetchall()
         if config.job_retry_seconds > 0:
             # taken by this agent long ago and never reported done (the app died, or the report got lost): again
