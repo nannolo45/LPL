@@ -10,6 +10,8 @@ up-to-date one, then the client downloads when that job ends). The zip is
 streamed as it is written (stored, not compressed: photos do not compress), so the download starts at once and
 nothing is staged on the NAS. Photos whose file or preview is missing are listed in a MISSING.txt in the zip."""
 import json
+import secrets
+import threading
 import time
 from typing import Iterator, List, Optional, Tuple
 from pathlib import Path
@@ -232,10 +234,7 @@ def _zip(ids: List[int], kind: str, name: str, numbered: bool = False):
         raise HTTPException(404, "; ".join(missing[:5]) or "photos not found")
     if kind == "full" and len(ids) == 1:  # one photo: its file, no zip
         return FileResponse(files[0][0], media_type="image/jpeg", filename=files[0][1])
-    zname = "".join(c for c in (name or "") if c.isalnum() or c in " -_.()").strip()[:80] or \
-        "LPL %d photo%s%s" % (len(ids), "" if len(ids) == 1 else "s", {"jpeg": " (JPEG)", "full": " (full-size JPEG)"}.get(kind, ""))
-    if not zname.lower().endswith(".zip"):
-        zname += ".zip"
+    zname = _zip_name(ids, kind, name)
     from urllib.parse import quote
     return StreamingResponse(_stream(files, missing), media_type="application/zip",
                              headers={"Content-Disposition": "attachment; filename*=UTF-8''%s" % quote(zname),
@@ -253,6 +252,61 @@ async def download_post(request: Request):
     q = parse_qs((await request.body()).decode("utf-8", "replace"))
     first = lambda k, d="": (q.get(k) or [d])[0]  # noqa: E731
     return _zip(_ids(",".join(q.get("ids") or [])), first("kind", "original"), first("name"), first("numbered") in ("1", "true"))
+
+
+# ---------------------------------------------------------------- download links (19 Dec 2026)
+# A zip used to come from a form POST. Firefox on Android hands the download to its download manager, which fetches
+# the URL again as a plain GET, without the form: "download failed" (LPL saw only a 400). So the page asks for a link
+# first and the browser downloads that with a GET. The link's secret is its own authorisation (the download manager
+# may not send the login cookie); it lasts an hour and can be fetched again (a retry, a second try on the phone).
+LINK_TTL = 3600
+_links: dict = {}
+_links_lock = threading.Lock()
+
+
+def make_link(ids: List[int], kind: str, name: str, numbered: bool) -> str:
+    tok = secrets.token_urlsafe(24)
+    now = time.time()
+    with _links_lock:
+        for k in [k for k, v in _links.items() if v["until"] < now]:
+            del _links[k]
+        _links[tok] = {"ids": ids, "kind": kind, "name": name, "numbered": numbered, "until": now + LINK_TTL}
+    return tok
+
+
+def link_of(tok: str) -> Optional[dict]:
+    with _links_lock:
+        v = _links.get(tok)
+    return v if v and v["until"] >= time.time() else None
+
+
+def _zip_name(ids: List[int], kind: str, name: str) -> str:
+    zname = "".join(c for c in (name or "") if c.isalnum() or c in " -_.()").strip()[:80] or \
+        "LPL %d photo%s%s" % (len(ids), "" if len(ids) == 1 else "s", {"jpeg": " (JPEG)", "full": " (full-size JPEG)"}.get(kind, ""))
+    return zname if zname.lower().endswith(".zip") else zname + ".zip"
+
+
+@router.post("/api/download/link")
+def download_link(body: dict = Body(...)):
+    """{ids, kind, name?, numbered?} -> {url}: a GET link to the zip (or the one file) that needs no login cookie."""
+    ids = _ids(",".join(str(i) for i in (body.get("ids") or [])))
+    kind = str(body.get("kind") or "original")
+    if kind not in ("original", "jpeg", "full"):
+        raise HTTPException(400, "kind must be original, jpeg or full")
+    if not ids:
+        raise HTTPException(400, "no photos")
+    name = str(body.get("name") or "")
+    tok = make_link(ids, kind, name, bool(body.get("numbered")))
+    from urllib.parse import quote
+    return {"url": "/api/download/t/%s/%s" % (tok, quote(_zip_name(ids, kind, name)))}
+
+
+@router.get("/api/download/t/{tok}/{fname}")
+def download_by_link(tok: str, fname: str = ""):
+    v = link_of(tok)
+    if v is None:
+        raise HTTPException(404, "this download link has expired: start the download again in LPL")
+    return _zip(v["ids"], v["kind"], v["name"], v["numbered"])
 
 
 @router.post("/api/download/full")

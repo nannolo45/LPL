@@ -37,16 +37,15 @@ export function downloadPhotos(ids: number[], kind: DownloadKind, opts: ZipOpts 
     document.body.appendChild(a); a.click(); a.remove()
     return
   }
-  // several: a plain form post, so the browser saves the streamed zip itself (and the ids need not fit in a URL)
-  const f = document.createElement('form')
-  f.method = 'POST'; f.action = '/api/download'; f.style.display = 'none'
-  const fields: [string, string][] = [['ids', ids.join(',')], ['kind', kind]]
-  if (opts.name) fields.push(['name', opts.name])
-  if (opts.numbered) fields.push(['numbered', '1'])
-  for (const [k, v] of fields) {
-    const i = document.createElement('input'); i.type = 'hidden'; i.name = k; i.value = v; f.appendChild(i)
-  }
-  document.body.appendChild(f); f.submit(); f.remove()
+  // several: ask for a GET link to the zip, then download that. (A form post failed on Android: Firefox's download
+  // manager fetches the URL again as a GET, without the form.) Opened by a link click, so no page is left behind.
+  call<{ url: string }>('POST', '/api/download/link', { ids, kind, name: opts.name, numbered: !!opts.numbered })
+    .then(r => {
+      const a = document.createElement('a')
+      a.href = r.url; a.download = ''
+      document.body.appendChild(a); a.click(); a.remove()
+    })
+    .catch((e: any) => { window.dispatchEvent(new CustomEvent('lpl-toast', { detail: 'Download failed: ' + (e?.message || e) })) })
 }
 
 type FullPrep = { ready: number[]; jobs: number[]; job: { id: number; estimate: { text?: string } } | null }

@@ -139,3 +139,28 @@ def test_full_size_refused_without_engine(clean, monkeypatch):
     pid = db.conn().execute("SELECT id FROM photos LIMIT 1").fetchone()[0]
     r = clean.post("/api/download/full", json={"ids": [pid]})
     assert r.status_code == 409 and r.json()["message"]
+
+
+def test_download_link_is_a_plain_get(client):
+    """19 Dec 2026: Android's download manager fetches the URL again as a GET, so a zip comes from a link."""
+    rows = _ids()
+    a, b = rows[0], rows[1]
+    r = client.post("/api/download/link", json={"ids": [b["id"], a["id"]], "kind": "original", "name": "Berlin BW - 01 (originals)", "numbered": True})
+    assert r.status_code == 200, r.text
+    url = r.json()["url"]
+    assert url.startswith("/api/download/t/") and url.endswith("Berlin%20BW%20-%2001%20%28originals%29.zip")
+    for _ in range(2):  # can be fetched again (a retry)
+        z = _zip(client.get(url))
+        assert [n for n in z.namelist() if not n.endswith(".xmp")] == ["01 " + b["filename"], "02 " + a["filename"]]
+    assert client.get("/api/download/t/nope/x.zip").status_code == 404
+    assert client.post("/api/download/link", json={"ids": [], "kind": "original"}).status_code == 400
+
+
+def test_download_link_needs_no_cookie_but_making_one_does(client, monkeypatch):
+    from lpl.config import config
+    rows = _ids()
+    url = client.post("/api/download/link", json={"ids": [rows[0]["id"]], "kind": "original"}).json()["url"]
+    monkeypatch.setattr(config, "password", "secret-pw")
+    client.cookies.clear()
+    assert client.post("/api/download/link", json={"ids": [rows[0]["id"]], "kind": "original"}).status_code == 401
+    assert client.get(url).status_code == 200

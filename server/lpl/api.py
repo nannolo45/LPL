@@ -42,7 +42,9 @@ def _is_shared(tok: str) -> bool:
 async def auth_mw(request: Request, call_next):
     path = request.url.path
     request.state.device = None
-    if config.password and path.startswith("/api/") and path not in ("/api/login", "/api/auth", "/api/auth/token", "/api/auth/check"):
+    # /api/download/t/...: a download link whose secret is its authorisation (download.py; Android's download manager)
+    if config.password and path.startswith("/api/") and path not in ("/api/login", "/api/auth", "/api/auth/token", "/api/auth/check") \
+            and not path.startswith("/api/download/t/"):
         cookie = request.cookies.get("lpl_token") or ""
         tok = request.headers.get("x-lpl-token") or ""
         if not (_is_shared(cookie) or _is_shared(tok)):
