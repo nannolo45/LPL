@@ -23,8 +23,7 @@ export const downloadHint = (kind: DownloadKind) => kind === 'jpeg'
   : 'The file as it is on the NAS; a zip also has the darktable edits (.xmp)'
 
 /** Full-size JPEGs need darktable's engine on the NAS (the device "NAS" with the export cap). */
-export const nasCanExport = (agents: { id: string; online: boolean; caps?: string[] }[]) =>
-  agents.some(a => a.id === 'nas' && a.online && (a.caps || []).includes('export'))
+export const nasCanExport = (agents: { id: string; caps?: string[] }[]) => nasExports(agents)
 
 /** A zip's own name and numbered file names ("01 IMG_1234.jpg"), for a series: its order survives in any file manager. */
 export interface ZipOpts { name?: string; numbered?: boolean }
@@ -81,13 +80,17 @@ export function seriesZipName(name: string, kind: DownloadKind): string {
   return `${name} (${kind === 'full' ? 'full-size JPEGs' : kind === 'jpeg' ? 'JPEGs' : 'originals'})`
 }
 
-/** The menu label for a whole series: "Download all 24 as full-size JPEGs (zip)". */
-export function seriesDownloadLabel(kind: DownloadKind, n: number): string {
-  const all = n === 1 ? 'the photo' : `all ${n}`
-  return kind === 'full' ? `Download ${all} as full-size JPEGs, latest edits`
-    : kind === 'jpeg' ? `Download ${all} as preview-size JPEGs`
-    : `Download ${all} originals with their edits (.xmp)`
+/** The sub-menu entries after "Download …": what is downloaded is named by the entry that opens them. */
+export function seriesDownloadLabel(kind: DownloadKind): string {
+  return kind === 'full' ? 'Full-size JPEGs with the latest edits'
+    : kind === 'jpeg' ? 'Preview-size JPEGs (quick)'
+    : 'Originals with their edits (.xmp)'
 }
+
+/** The NAS can make full-size JPEGs (it has the engine and the worker is on). It runs inside the server, so whether
+ *  it is "online" does not matter: a job waits for it (19 Dec 2026: the online test greyed it out during renders). */
+export const nasExports = (agents: { id: string; caps?: string[] }[]) =>
+  agents.some(a => a.id === 'nas' && (a.caps || []).includes('export'))
 
 /** Download every photo of a series (or a series folder) in the series' order, as one zip named after it with
  *  numbered files. `ids` come from the caller (the series' photos in custom order). */

@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api, SeriesFolder, SeriesInfo, Target } from './api'
 import { DEFAULTS, useStore } from './store'
-import { DownloadKind, downloadSeries, nasCanExport, seriesDownloadLabel } from './download'
+import { DownloadKind, downloadSeries, nasExports, seriesDownloadLabel } from './download'
 import { useAsk } from './components/Ask'
 import { keyOf } from './seriesnav'
 import { MiroImport } from './components/MiroImport'
@@ -117,24 +117,32 @@ export function useSeriesOps() {
       await downloadSeries(ids, name, kind, s.toast)
     } catch (e) { fail(e) }
   }
-  /** the three ways to download a set of photos in order (a series, a folder, a strip or frame) */
+  /** the three ways to download a set of photos in order (a series, a folder, a strip or frame); the entry that
+   *  opens them says what is downloaded (19 Dec 2026: Tom could not tell a series' download from a strip's) */
   const downloadKinds = (getIds: () => number[] | Promise<number[]>, name: string, n: number): MenuItem[] => {
-    const full = !s.isLocal && nasCanExport(s.agents)
+    const full = nasExports(s.agents)
     return [
-      ...(!s.isLocal ? [{ label: seriesDownloadLabel('full', n) + (full ? '' : ' (needs the NAS online)'), disabled: !full || !n, onClick: () => { download(getIds, name, 'full') } }] : []),
-      { label: seriesDownloadLabel('jpeg', n), disabled: !n, onClick: () => { download(getIds, name, 'jpeg') } },
-      { label: seriesDownloadLabel('original', n), disabled: !n, onClick: () => { download(getIds, name, 'original') } },
+      ...(!s.isLocal ? [{ label: seriesDownloadLabel('full') + (full ? '' : ' (the NAS has no darktable engine on: Settings › NAS)'), disabled: !full || !n, onClick: () => { download(getIds, name, 'full') } }] : []),
+      { label: seriesDownloadLabel('jpeg'), disabled: !n, onClick: () => { download(getIds, name, 'jpeg') } },
+      { label: seriesDownloadLabel('original'), disabled: !n, onClick: () => { download(getIds, name, 'original') } },
     ]
   }
-  const downloadItems = (t: Target, name: string, n: number): MenuItem[] => downloadKinds(() => seriesIds(t), name, n)
-  /** "Download all photos…" for photos already known in order: a strip, a frame, a group of frames (19 Dec 2026) */
-  const downloadIdsItem = (ids: number[], name: string): MenuItem =>
-    ({ label: 'Download all photos…', disabled: !ids.length, sub: downloadKinds(() => ids, name.split('/').filter(Boolean).join(' - '), ids.length) })
+  const photosN = (n: number) => `${n} photo${n === 1 ? '' : 's'}`
+  /** "Download the whole series (31 photos)…" for a series or a folder of series */
+  const downloadItem = (t: Target, name: string, n: number): MenuItem =>
+    ({ label: `Download the whole ${t.kind === 'folder' ? 'folder' : 'series'} (${photosN(n)})…`, disabled: !n, sub: downloadKinds(() => seriesIds(t), name, n) })
+  /** the phone's series card: its own button, so the first line says what it downloads */
+  const downloadCardItems = (t: Target, name: string, n: number): MenuItem[] =>
+    [{ label: `All of “${name}”, ${photosN(n)}, in order:`, disabled: true }, ...downloadKinds(() => seriesIds(t), name, n)]
+  /** photos already known in order: a strip or frame, a frame holding frames, a subfolder. `what`: the entry's words,
+   *  e.g. 'frame “01” only' */
+  const downloadIdsItem = (ids: number[], name: string, what: string): MenuItem =>
+    ({ label: `Download ${what} (${photosN(ids.length)})…`, disabled: !ids.length, sub: downloadKinds(() => ids, name.split('/').filter(Boolean).join(' - '), ids.length) })
   const importMiro = () => setMiro(true)
   const node = <>{askNode}{miro && <MiroImport onClose={() => setMiro(false)} onDone={id => {
     setMiro(false); done(); open({ kind: 'series', id }); s.toast('Made the series from the Miro board')
   }} />}</>
-  return { node, ask, open, download, downloadItems, downloadIdsItem, importMiro, newSeries, newFolder, moveFolder, renameSeries, renameFolder, deleteSeries, deleteFolder, moveSeries, colorSeries, done, fail }
+  return { node, ask, open, download, downloadItem, downloadCardItems, downloadIdsItem, importMiro, newSeries, newFolder, moveFolder, renameSeries, renameFolder, deleteSeries, deleteFolder, moveSeries, colorSeries, done, fail }
 }
 export type SeriesOps = ReturnType<typeof useSeriesOps>
 

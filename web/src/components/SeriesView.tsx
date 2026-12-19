@@ -279,7 +279,7 @@ export function SeriesView() {
   }
   const menu: MenuItem[] = [
     { label: s.sel.length === 1 ? "Show the selected photo's folder in the library" : `Show ${folder ? 'the folder' : 'the series'} in the library, in order`, onClick: showInLibrary },
-    { label: 'Download all photos…', sub: ops.downloadItems(target, name, folder ? folder.total_count ?? folder.count : series!.count) },
+    ops.downloadItem(target, name, folder ? folder.total_count ?? folder.count : series!.count),
     ...(folder ? [{ label: `New series in ${folder.name}`, onClick: () => { ops.newSeries(folder) } }, { label: `New folder in ${folder.name}`, onClick: () => { ops.newFolder(folder) } }] : []),
     ...(folder && crumbs.length ? [{ label: `Open the folder ${crumbs[crumbs.length - 1].name}`, onClick: () => ops.open({ kind: 'folder', id: crumbs[crumbs.length - 1].id }) }] : []),
     ...(!s.isLocal ? [
