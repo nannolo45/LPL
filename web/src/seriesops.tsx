@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api, SeriesFolder, SeriesInfo, Target } from './api'
 import { DEFAULTS, useStore } from './store'
-import { DownloadKind, downloadSeries, FullDevice, fullDevices, seriesDownloadLabel } from './download'
+import { DownloadKind, downloadSeries, FullDevice, fullBlocked, fullDevices, seriesDownloadLabel } from './download'
 import { useAsk } from './components/Ask'
 import { keyOf } from './seriesnav'
 import { MiroImport } from './components/MiroImport'
@@ -121,13 +121,17 @@ export function useSeriesOps() {
    *  opens them says what is downloaded (19 Dec 2026: Tom could not tell a series' download from a strip's) */
   const downloadKinds = (getIds: () => number[] | Promise<number[]>, name: string, n: number): MenuItem[] => {
     // full size: rendered by the NAS or a PC; with more than one, a list to pick from, like "Edit in" (19 Dec 2026)
+    // a PC that is online but cannot render is listed too, greyed, with the reason
     const devs = s.isLocal ? [] : fullDevices(s.agents)
-    const fullItem: MenuItem = !devs.length
+    const blocked = s.isLocal ? [] : fullBlocked(s.agents)
+    const fullItem: MenuItem = !devs.length && !blocked.length
       ? { label: seriesDownloadLabel('full') + ' (no device can render them: turn the NAS engine on in Settings › NAS, or open LPL’s agent on a PC with darktable)', disabled: true }
-      : devs.length === 1
+      : devs.length === 1 && !blocked.length
         ? { label: `${seriesDownloadLabel('full')}, rendered on ${devs[0].nas ? 'the NAS' : devs[0].name}`, disabled: !n, onClick: () => { download(getIds, name, 'full', devs[0]) } }
-        : { label: seriesDownloadLabel('full') + '…', disabled: !n, sub: devs.map(d => ({
-            label: d.nas ? 'Render on the NAS' : `Render on ${d.name} (PC, usually faster)`, onClick: () => { download(getIds, name, 'full', d) } })) }
+        : { label: seriesDownloadLabel('full') + '…', disabled: !n, sub: [
+            ...devs.map(d => ({ label: d.nas ? 'Render on the NAS' : `Render on ${d.name} (PC, usually faster)`, onClick: () => { download(getIds, name, 'full', d) } })),
+            ...blocked.map(b => ({ label: `${b.name}: ${b.why}`, disabled: true })),
+          ] }
     return [
       ...(!s.isLocal ? [fullItem] : []),
       { label: seriesDownloadLabel('jpeg'), disabled: !n, onClick: () => { download(getIds, name, 'jpeg') } },
