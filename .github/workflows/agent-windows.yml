@@ -85,7 +85,7 @@ jobs:
           Copy-Item agent\dist\lpl-agent.exe, agent\dist\lpl-agentw.exe "$out\dist\"
           Copy-Item agent\darktable\lpl_bridge.lua, agent\darktable\module-names.json, agent\darktable\R11-excluded-names.json "$out\darktable\"
           Copy-Item exiftool "$out\exiftool" -Recurse
-          Copy-Item agent\install-windows.ps1, agent\README.md "$out\"
+          Copy-Item agent\install-windows.ps1, agent\install-windows.cmd, agent\README.md "$out\"
           Compress-Archive -Path "$out\*" -DestinationPath lpl-agent-windows.zip -Force
 
       # Published as a release download (release files don't count against the Actions storage quota).
@@ -97,7 +97,7 @@ jobs:
           tag_name: agent-latest
           target_commitish: ${{ github.sha }}
           name: Windows agent (latest build)
-          body: "lpl-agent-windows.zip from commit ${{ github.sha }}. Unzip, then right-click install-windows.ps1 > Run with PowerShell."
+          body: "lpl-agent-windows.zip from commit ${{ github.sha }}. Unzip, then double-click install-windows.cmd."
           prerelease: true
           make_latest: false
           files: lpl-agent-windows.zip

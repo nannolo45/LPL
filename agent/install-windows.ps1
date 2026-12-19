@@ -1,5 +1,6 @@
 # LightPhotoLibrary agent installer for Windows
-# Right-click > "Run with PowerShell" (or: powershell -ExecutionPolicy Bypass -File install-windows.ps1)
+# Double-click install-windows.cmd (it runs this file past PowerShell's script policy and keeps the window open).
+# Or: right-click > "Run with PowerShell", or: powershell -ExecutionPolicy Bypass -File install-windows.ps1
 #
 # What it does:
 #   1. copies the agent to %LOCALAPPDATA%\LightPhotoLibrary\agent
@@ -13,7 +14,31 @@ $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $dest = Join-Path $env:LOCALAPPDATA "LightPhotoLibrary\agent"
 
+# Everything this window says also goes to install.log, and the window never closes by itself on an error
+# (Tom, 19 Dec 2026: it sometimes opened and closed at once, with no way to read why).
+$logDir = Join-Path $env:LOCALAPPDATA "LightPhotoLibrary"
+New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+$installLog = Join-Path $logDir "install.log"
+try { Start-Transcript -Path $installLog -Force | Out-Null } catch { }
+
+function Stop-WithError([string]$msg) {
+    Write-Host ""
+    Write-Host "Setup stopped: $msg" -ForegroundColor Red
+    Write-Host "This is also written in $installLog"
+    try { Stop-Transcript | Out-Null } catch { }
+    Read-Host "Press Enter to close"
+    exit 1
+}
+
+trap {
+    $where = if ($_.InvocationInfo) { " (line $($_.InvocationInfo.ScriptLineNumber): $($_.InvocationInfo.Line.Trim()))" } else { "" }
+    Stop-WithError ("$($_.Exception.Message)$where")
+}
+
 Write-Host "LightPhotoLibrary agent - Windows setup" -ForegroundColor Yellow
+
+# files from a downloaded zip carry Windows' "from the internet" mark: Windows then refuses to run them
+Get-ChildItem -Path $here -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
 
 # --- the agent: standalone .exe files if present (from GitHub or build-windows-exe.ps1), otherwise Python
 #     lpl-agent.exe  = with a console window, used for setup
@@ -26,9 +51,7 @@ if ($usePython) {
     $py = Get-Command py -ErrorAction SilentlyContinue
     if (-not $py) { $py = Get-Command python -ErrorAction SilentlyContinue }
     if (-not $py) {
-        Write-Host "Python 3 is needed (or build lpl-agent.exe with build-windows-exe.ps1)." -ForegroundColor Red
-        Write-Host "Install it from https://www.python.org/downloads/ (tick 'Add python.exe to PATH') and run this again."
-        exit 1
+        Stop-WithError "Python 3 is needed (or build lpl-agent.exe with build-windows-exe.ps1). Install it from https://www.python.org/downloads/ (tick 'Add python.exe to PATH') and run this again."
     }
     $pyexe = & $py.Source -c "import sys; print(sys.executable)"
     $pythonw = Join-Path (Split-Path $pyexe) "pythonw.exe"
@@ -44,12 +67,23 @@ if ($usePython) {
     Copy-Item (Join-Path $here "lpl_agent.py") (Join-Path $dest "lpl_agent.py") -Force
 }
 
-# stop a running copy before setup (and before overwriting the .exe files)
-Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "lpl_agent.py|lpl-agentw?\.exe" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-Start-Sleep -Milliseconds 500
+# stop a running copy before setup (and before overwriting the .exe files). Windows keeps a stopped program's .exe
+# locked for a moment: wait until it is gone, and try the copy a few times (a copy into a locked .exe stopped setup)
+$old = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "lpl_agent.py|lpl-agentw?\.exe" -and $_.ProcessId -ne $PID })
+$old | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+foreach ($p in $old) { try { Wait-Process -Id $p.ProcessId -Timeout 15 -ErrorAction SilentlyContinue } catch { } }
+function Copy-WithRetry([string]$from, [string]$to) {
+    for ($i = 1; $i -le 10; $i++) {
+        try { Copy-Item $from $to -Force -ErrorAction Stop; return }
+        catch {
+            if ($i -eq 10) { throw "could not replace $to (still in use? close the LightPhotoLibrary agent and darktable, then run this again): $($_.Exception.Message)" }
+            Start-Sleep -Seconds 1
+        }
+    }
+}
 if (-not $usePython) {
-    Copy-Item $exe (Join-Path $dest "lpl-agent.exe") -Force
-    Copy-Item $exew (Join-Path $dest "lpl-agentw.exe") -Force
+    Copy-WithRetry $exe (Join-Path $dest "lpl-agent.exe")
+    Copy-WithRetry $exew (Join-Path $dest "lpl-agentw.exe")
 }
 # exiftool (reads camera metadata for the local library)
 if (Test-Path (Join-Path $here "exiftool\exiftool.exe")) {
@@ -64,6 +98,7 @@ if ($usePython) {
 } else {
     & (Join-Path $dest "lpl-agent.exe") --setup
 }
+if ($LASTEXITCODE -ne 0) { Stop-WithError "the agent's setup ended with an error (exit code $LASTEXITCODE): see above, and the agent log $env:LOCALAPPDATA\LightPhotoLibrary\agent.log" }
 
 # --- start at login, hidden
 $startup = [Environment]::GetFolderPath("Startup")
@@ -134,4 +169,5 @@ Write-Host "Done. The agent runs now and at every login." -ForegroundColor Green
 if (-not $usePython -and $local) { Write-Host "Library on this PC: http://localhost:$port  (shortcut on the desktop)" }
 Write-Host "Log file: $env:LOCALAPPDATA\LightPhotoLibrary\agent.log"
 Write-Host "Restart darktable once so it loads the bridge script."
+try { Stop-Transcript | Out-Null } catch { }
 Read-Host "Press Enter to close"

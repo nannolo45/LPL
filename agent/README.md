@@ -2,7 +2,7 @@
 
 Runs on the PC where darktable is installed. It receives "Edit in darktable" from the web app, copies the photo to this PC, opens it in darktable, and sends the XMP back to the NAS.
 
-- **Windows**: right-click `install-windows.ps1` → Run with PowerShell. Needs Python 3 (or build `lpl-agent.exe` first with `build-windows-exe.ps1`).
+- **Windows**: double-click `install-windows.cmd` (runs `install-windows.ps1` past the script policy; on an error the window stays open and `%LOCALAPPDATA%\LightPhotoLibrary\install.log` keeps the messages). Needs Python 3 (or build `lpl-agent.exe` first with `build-windows-exe.ps1`).
 - **Linux**: `./install-linux.sh` (systemd user service).
 
 Files it uses:

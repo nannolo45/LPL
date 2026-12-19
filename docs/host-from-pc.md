@@ -116,7 +116,7 @@ You need: the Windows PC with your photos and darktable, your Android phone, abo
 
 **1. Install the LightPhotoLibrary agent on the PC**
 1. Download `lpl-agent-windows.zip` from the LightPhotoLibrary page on GitHub (Releases → "Windows agent").
-2. Unzip it. Right-click `install-windows.ps1` → **Run with PowerShell**.
+2. Unzip it. Double-click `install-windows.cmd`.
 3. First question: "Host my library for my other devices?" → type **y** and Enter.
 4. Photo folders: type the folder(s) with your photos, e.g. `D:\Photos` (several: separate them with `;`).
    Enter alone takes your Pictures folder.

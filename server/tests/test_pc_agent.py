@@ -400,3 +400,26 @@ def test_agent_takes_a_rename_and_rereads_its_config(base_url, agent_mod, monkey
     a.take({"rename": "Portatile"})
     assert a.cfg["name"] == "Portatile" and _j.loads(cfgfile.read_text())["name"] == "Portatile"
     assert isinstance(agent_mod.machine_id(), str)
+
+
+def test_a_crash_is_logged_and_exits_1(agent_mod, monkeypatch, tmp_path):
+    """19 Dec 2026: lpl-agent.exe's console closed at once on an error, with nothing to read."""
+    monkeypatch.setattr(agent_mod, "LOG_FILE", tmp_path / "agent.log")
+    monkeypatch.setattr(agent_mod, "data_dir", lambda: tmp_path)
+
+    def boom():
+        raise RuntimeError("port 8090 is taken")
+    monkeypatch.setattr(agent_mod, "main", boom)
+    with pytest.raises(SystemExit) as e:
+        agent_mod.main_safe()
+    assert e.value.code == 1 and "port 8090 is taken" in (tmp_path / "agent.log").read_text()
+
+
+def test_windows_installer_keeps_its_window_open_on_errors():
+    root = Path(__file__).resolve().parents[2]
+    ps = (root / "agent" / "install-windows.ps1").read_text(encoding="utf-8")
+    assert "trap {" in ps and "Start-Transcript" in ps and "Unblock-File" in ps and "Copy-WithRetry" in ps
+    assert "exit 1" not in ps.replace("    exit 1\n}", "")  # only Stop-WithError exits, after "Press Enter"
+    cmd = (root / "agent" / "install-windows.cmd").read_bytes()
+    assert b"-ExecutionPolicy Bypass" in cmd and b"\r\n" in cmd
+    assert "install-windows.cmd" in (root / ".github" / "workflows" / "agent-windows.yml").read_text(encoding="utf-8")
