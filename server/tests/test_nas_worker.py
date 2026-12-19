@@ -507,5 +507,6 @@ def test_render_skips_edits_needing_a_module_the_nas_lacks_and_gets_the_lut_fold
         with db.write_lock:
             db.conn().execute("UPDATE photos SET edited=0")
             db.conn().execute("DELETE FROM lut_files")
+            db.conn().execute("DELETE FROM nas_results")
             db.conn().commit()
         nasworker._modules_cache.clear()
