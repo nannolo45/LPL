@@ -9,6 +9,7 @@ Optional, not part of `npm test`: needs the Python package `playwright` and Goog
     python web/tests/phone-library-check.py <python with server/requirements.txt> <folder for screenshots>
 
 Starts LPL on a throwaway folder of generated JPEGs (plain colours, several shapes) in three folders."""
+import re
 import json
 import os
 import shutil
@@ -236,7 +237,7 @@ def main(py: str, shots: Path) -> None:
             shot("phone-settings-board")
             ph.get_by_role("button", name="Close").click()
             results.append("Settings › Layout & views › Board: photo size Large, file names, stars, labels; snap and the old board settings there")
-            ph.locator(".card").filter(has_text="Harbour walk").get_by_role("button", name="Board").click()
+            ph.locator(".card").filter(has_text="Harbour walk").get_by_role("button", name=re.compile(r"^Open (board|strip)$")).click()
             expect(ph.locator(".bitem").first).to_be_visible(timeout=10000)
             zp = ph.locator(".bzoom .zpct")
             expect(zp).to_have_text("80%")
@@ -251,7 +252,7 @@ def main(py: str, shots: Path) -> None:
             ph.get_by_label("Zoom in").click()
             z2 = zp.inner_text()
             ph.get_by_label("Back to all series").click()
-            ph.locator(".card").filter(has_text="Harbour walk").get_by_role("button", name="Board").click()
+            ph.locator(".card").filter(has_text="Harbour walk").get_by_role("button", name=re.compile(r"^Open (board|strip)$")).click()
             expect(ph.locator(".bitem").first).to_be_visible(timeout=10000)
             expect(zp).to_have_text(z2)
             ph.get_by_label("More options").click()

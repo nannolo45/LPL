@@ -131,8 +131,10 @@ def _sidecars(pid: int, img: Path) -> List[Path]:
     return [p for p in (versions.version_path(img, n) for n in sorted(ns)) if p.is_file()]
 
 
-def _files(ids: List[int], kind: str) -> Tuple[List[Tuple[Path, str]], List[str]]:
-    """[(path on disk, name in the zip)], [missing lines]. Names are unique: a clash gets " (2)" before the extension."""
+def _files(ids: List[int], kind: str, numbered: bool = False) -> Tuple[List[Tuple[Path, str]], List[str]]:
+    """[(path on disk, name in the zip)], [missing lines]. Names are unique: a clash gets " (2)" before the extension.
+    numbered: each name starts with the photo's place in `ids` ("01 IMG_1234.jpg"), so a series keeps its order in
+    any file manager (19 Dec 2026)."""
     out: List[Tuple[Path, str]] = []
     missing: List[str] = []
     used = set()
@@ -150,10 +152,13 @@ def _files(ids: List[int], kind: str) -> Tuple[List[Tuple[Path, str]], List[str]
                 return cand
             i += 1
 
-    for pid in ids:
+    width = max(2, len(str(len(ids))))
+    for place, pid in enumerate(ids, 1):
         r = _row(pid)
         if not r:
             continue
+        if numbered:
+            r = {"relpath": r["relpath"], "filename": "%0*d %s" % (width, place, r["filename"])}
         if kind == "full":
             p = full_path(pid)
             if p is None:
@@ -217,12 +222,12 @@ def _ids(raw: str) -> List[int]:
     return ids[:MAX_IDS]
 
 
-def _zip(ids: List[int], kind: str, name: str):
+def _zip(ids: List[int], kind: str, name: str, numbered: bool = False):
     if kind not in ("original", "jpeg", "full"):
         raise HTTPException(400, "kind must be original, jpeg or full")
     if not ids:
         raise HTTPException(400, "no photos")
-    files, missing = _files(ids, kind)
+    files, missing = _files(ids, kind, numbered)
     if not files:
         raise HTTPException(404, "; ".join(missing[:5]) or "photos not found")
     if kind == "full" and len(ids) == 1:  # one photo: its file, no zip
@@ -238,8 +243,8 @@ def _zip(ids: List[int], kind: str, name: str):
 
 
 @router.get("/api/download")
-def download_get(ids: str = "", kind: str = "original", name: str = ""):
-    return _zip(_ids(ids), kind, name)
+def download_get(ids: str = "", kind: str = "original", name: str = "", numbered: str = ""):
+    return _zip(_ids(ids), kind, name, numbered in ("1", "true"))
 
 
 @router.post("/api/download")
@@ -247,7 +252,7 @@ async def download_post(request: Request):
     """A plain form post (application/x-www-form-urlencoded), so the browser saves the answer as a file."""
     q = parse_qs((await request.body()).decode("utf-8", "replace"))
     first = lambda k, d="": (q.get(k) or [d])[0]  # noqa: E731
-    return _zip(_ids(",".join(q.get("ids") or [])), first("kind", "original"), first("name"))
+    return _zip(_ids(",".join(q.get("ids") or [])), first("kind", "original"), first("name"), first("numbered") in ("1", "true"))
 
 
 @router.post("/api/download/full")

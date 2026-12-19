@@ -11,6 +11,7 @@ Optional, not part of `npm test`: needs the Python package `playwright` and Goog
 Starts LPL on a throwaway folder of generated JPEGs (plain colours, several shapes) in three folders.
 A fourth argument "strip" takes only the Strip of a series folder with a subfolder (docs/strip-edit-nest.md): the folder
 "Grecia" holds the strip "Mykonos" and the subfolder "Atene" with the strips "01", "02", "03"; two photos are hidden."""
+import re
 import json
 import os
 import shutil
@@ -162,7 +163,7 @@ def main(py: str, shots: Path, tag: str, only: str = "") -> None:
             shot("06-folders")
             tabbar("Series")
             shot("07-series")
-            ph.locator(".card").filter(has_text="Harbour walk").get_by_role("button", name="Board").click()
+            ph.locator(".card").filter(has_text="Harbour walk").get_by_role("button", name=re.compile(r"^Open (board|strip)$")).click()
             expect(ph.locator(".bitem").first).to_be_visible(timeout=10000)
             shot("08-board")
             ph.locator(".bitem").nth(1).click()

@@ -26,7 +26,10 @@ export const downloadHint = (kind: DownloadKind) => kind === 'jpeg'
 export const nasCanExport = (agents: { id: string; online: boolean; caps?: string[] }[]) =>
   agents.some(a => a.id === 'nas' && a.online && (a.caps || []).includes('export'))
 
-export function downloadPhotos(ids: number[], kind: DownloadKind): void {
+/** A zip's own name and numbered file names ("01 IMG_1234.jpg"), for a series: its order survives in any file manager. */
+export interface ZipOpts { name?: string; numbered?: boolean }
+
+export function downloadPhotos(ids: number[], kind: DownloadKind, opts: ZipOpts = {}): void {
   if (!ids.length) return
   if (ids.length === 1) {  // one photo: its own file, no zip
     const a = document.createElement('a')
@@ -38,7 +41,10 @@ export function downloadPhotos(ids: number[], kind: DownloadKind): void {
   // several: a plain form post, so the browser saves the streamed zip itself (and the ids need not fit in a URL)
   const f = document.createElement('form')
   f.method = 'POST'; f.action = '/api/download'; f.style.display = 'none'
-  for (const [k, v] of [['ids', ids.join(',')], ['kind', kind]]) {
+  const fields: [string, string][] = [['ids', ids.join(',')], ['kind', kind]]
+  if (opts.name) fields.push(['name', opts.name])
+  if (opts.numbered) fields.push(['numbered', '1'])
+  for (const [k, v] of fields) {
     const i = document.createElement('input'); i.type = 'hidden'; i.name = k; i.value = v; f.appendChild(i)
   }
   document.body.appendChild(f); f.submit(); f.remove()
@@ -49,7 +55,7 @@ const DONE = ['done', 'failed', 'stopped']
 
 /** Full-size JPEGs: the NAS renders the photos that have none of their current edit, then the download starts. The
  *  renders also stay in each photo's Exports, so closing the page loses nothing. */
-export async function downloadFull(ids: number[], toast: (m: string) => void): Promise<void> {
+export async function downloadFull(ids: number[], toast: (m: string) => void, opts: ZipOpts = {}): Promise<void> {
   if (!ids.length) return
   let r: FullPrep
   try { r = await call<FullPrep>('POST', '/api/download/full', { ids }) } catch (e: any) { toast(e.message); return }
@@ -67,5 +73,28 @@ export async function downloadFull(ids: number[], toast: (m: string) => void): P
     }
     if (failed && failed >= n && !r.ready.length) { toast('The NAS could not render the full-size JPEG' + (n > 1 ? 's' : '') + ': see the NAS job on the Devices page.'); return }
   }
-  downloadPhotos(ids, 'full')
+  downloadPhotos(ids, 'full', opts)
+}
+
+/** The zip's name for a series or folder: "Grecia (full-size JPEGs)". */
+export function seriesZipName(name: string, kind: DownloadKind): string {
+  return `${name} (${kind === 'full' ? 'full-size JPEGs' : kind === 'jpeg' ? 'JPEGs' : 'originals'})`
+}
+
+/** The menu label for a whole series: "Download all 24 as full-size JPEGs (zip)". */
+export function seriesDownloadLabel(kind: DownloadKind, n: number): string {
+  const all = n === 1 ? 'the photo' : `all ${n}`
+  return kind === 'full' ? `Download ${all} as full-size JPEGs, latest edits`
+    : kind === 'jpeg' ? `Download ${all} as preview-size JPEGs`
+    : `Download ${all} originals with their edits (.xmp)`
+}
+
+/** Download every photo of a series (or a series folder) in the series' order, as one zip named after it with
+ *  numbered files. `ids` come from the caller (the series' photos in custom order). */
+export async function downloadSeries(ids: number[], name: string, kind: DownloadKind, toast: (m: string) => void): Promise<void> {
+  if (!ids.length) { toast('No photos in it to download'); return }
+  const opts = { name: seriesZipName(name, kind), numbered: true }
+  if (kind === 'full') { await downloadFull(ids, toast, opts); return }
+  if (ids.length === 1) { downloadPhotos(ids, kind); return }
+  downloadPhotos(ids, kind, opts)
 }

@@ -11,7 +11,7 @@ import { WorkView } from './Work'
 import { SeriesView } from './SeriesView'
 import { FolderIcon, SeriesTree } from './SeriesTree'
 import { buildTree, folderSubtree, targetName, targetOf } from '../seriesnav'
-import { useSeriesOps } from '../seriesops'
+import { MenuButton, useSeriesOps } from '../seriesops'
 import { DevicesIconPhone } from './DevicesIndicator'
 import { SettingsDialog, SettingsSection } from './Shortcuts'
 import { useListTitle } from './PhoneEdit'
@@ -57,7 +57,10 @@ function SeriesTab({ open, board }: { open: (key: number) => void; board: (key: 
   const s = useStore()
   const ops = useSeriesOps()
   const tree = buildTree(s.series, s.seriesFolders)
-  const card = (key: number, name: string, sub: string, covers: { id: number; v: number }[], folder: boolean) => (
+  // 19 Dec (owner): "Board" also opened the strip and "Open photos" read as "where the files are": the first button
+  // names what opens (the board or the strip, whichever was used last), the second where the photos are listed
+  const modeOf = (key: number) => { try { return localStorage.getItem('lpl.seriesmode.' + key) === 'strip' ? 'strip' : 'board' } catch { return 'board' } }
+  const card = (key: number, name: string, sub: string, covers: { id: number; v: number }[], folder: boolean, n: number) => (
     <div key={key} className="card">
       <button style={{ border: 0, background: 'none', padding: 0, textAlign: 'left', color: 'inherit' }} className="col" onClick={() => board(key)}>
         <div className="row">{folder && <span style={{ color: 'var(--accent)', display: 'inline-flex' }}><FolderIcon size={18} /></span>}<b className="grow ellipsis mcard-t">{name}</b><span className="muted">{sub}</span></div>
@@ -66,8 +69,11 @@ function SeriesTab({ open, board }: { open: (key: number) => void; board: (key: 
         </div>
       </button>
       <div className="row" style={{ gap: 8 }}>
-        <button className="btn primary big grow" onClick={() => board(key)}>{folder ? 'Open' : 'Board'}</button>
-        <button className="btn big grow" onClick={() => open(key)}>Open photos</button>
+        <button className="btn primary big grow" onClick={() => board(key)} title={`Open ${name} as the ${modeOf(key)} you last used (switch to the ${modeOf(key) === 'board' ? 'strip' : 'board'} at the top)`}>Open {modeOf(key)}</button>
+        <button className="btn big grow" onClick={() => open(key)} title={`Show the photos of ${name} in the Library tab, in the series' order`}>See in Library</button>
+        <MenuButton label={`Download the photos of ${name}`} className="btn big mcard-dl" items={ops.downloadItems(targetOf(key)!, name, n)}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>
+        </MenuButton>
       </div>
     </div>
   )
@@ -82,14 +88,14 @@ function SeriesTab({ open, board }: { open: (key: number) => void; board: (key: 
               {trayIds.slice(0, 6).map(id => <img key={id} src={coverUrl({ id, v: 0 })} alt="" style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 4 }} />)}
             </div>
             <div className="row" style={{ gap: 8 }}>
-              <span className="small muted grow">Photos you collected with “Tray”. Open a series’ Board or Strip to place them.</span>
+              <span className="small muted grow">Photos you collected with “Tray”. Open a series (board or strip) to place them.</span>
               <button className="btn big" onClick={() => tray.clear()}>Clear</button>
             </div>
           </div>
         )}
         {tree.entries.map(e => e.kind === 'folder'
-          ? card(-e.folder.id, e.folder.name, `${e.folder.total_series ?? e.folder.series_count} series · ${e.folder.total_count ?? e.folder.count}`, s.series.filter(x => x.folder_id != null && folderSubtree(s.seriesFolders, e.folder.id).has(x.folder_id)).flatMap(x => x.covers.slice(0, 2)).slice(0, 6), true)
-          : card(e.series.id, e.series.name, String(e.series.count), e.series.covers, false))}
+          ? card(-e.folder.id, e.folder.name, `${e.folder.total_series ?? e.folder.series_count} series · ${e.folder.total_count ?? e.folder.count}`, s.series.filter(x => x.folder_id != null && folderSubtree(s.seriesFolders, e.folder.id).has(x.folder_id)).flatMap(x => x.covers.slice(0, 2)).slice(0, 6), true, e.folder.total_count ?? e.folder.count)
+          : card(e.series.id, e.series.name, String(e.series.count), e.series.covers, false, e.series.count))}
         {!s.series.length && !s.seriesFolders.length && <span className="muted">No series yet. Select photos and use “Add to series”.</span>}
         <button className="btn dashed big" onClick={() => ops.newFolder()}>+ New folder</button>
         <details className="mhelp">
