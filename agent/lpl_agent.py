@@ -38,7 +38,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from queue import Empty, Queue
 
-VERSION = "0.3.0"  # 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
+VERSION = "0.3.1"  # 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
 # What this agent can do beyond the first protocol, announced in every heartbeat (docs/devices-stop-estimate.md):
 # batch = reports how far each edit job is; cancel = stops a job or leaves out photos when the heartbeat answer
 # says so; open = honours "open": false in an edit job (copy the photos, do not open darktable);
@@ -995,6 +995,16 @@ def excluded_names() -> tuple:
     return "_l10n_", set()
 
 
+def http_error_text(e) -> str:
+    """"HTTP 400: hash_mismatch" — the code and the server's own words, short."""
+    try:
+        j = json.loads(e.read().decode() or "{}")
+        why = j.get("detail") or j.get("error") or ""
+    except Exception:
+        why = ""
+    return ("HTTP %d: %s" % (e.code, why) if why else "HTTP %d" % e.code)[:300]
+
+
 def shared_canonical(obj) -> bytes:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
@@ -1080,10 +1090,13 @@ def read_shared(db, ops: set) -> dict:
     return out
 
 
-def snapshot_shared(path: Path, ops: set):
-    """A read-only snapshot of data.db (sqlite backup into memory, mode=ro): key -> body. None when it fails."""
+def snapshot_shared(path: Path, ops: set, errors: list = None):
+    """A read-only snapshot of data.db (sqlite backup into memory, mode=ro): key -> body. None when it fails (why: appended
+    to errors when given)."""
     import sqlite3
     if not path.is_file():
+        if errors is not None:
+            errors.append("darktable's database was not found: %s" % path)
         return None
     try:
         src = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
@@ -1098,6 +1111,8 @@ def snapshot_shared(path: Path, ops: set):
             mem.close()
     except Exception as e:
         log.warning("data.db snapshot skipped: %s", e)
+        if errors is not None:
+            errors.append("darktable's database could not be read: %s" % e)
         return None
 
 
@@ -1159,6 +1174,8 @@ class SharedSync:
         self.enabled = bool(self.ops)
         self.data = {"items": {}, "job": None}
         self.update = None            # heartbeat state.shared_update: waiting_for_darktable / applying / None
+        self.status = None            # heartbeat state.shared_status: the last pass (at, found, sent, failed, error)
+        self._net_fails = 0
         self.last_pass = 0.0
         self.was_running = None
         self.lock = threading.RLock()
@@ -1219,10 +1236,37 @@ class SharedSync:
 
     # --- uploads
     def sync_pass(self, snap=None):
+        """Upload what changed since the last pass, newest first (PLAN.md 4.5). One item that cannot be sent does not stop
+        the others; after NET_FAILS network errors in a row the pass ends (LPL unreachable) and the next one goes on.
+        What happened is kept in self.status, which the heartbeat sends as state.shared_status."""
         self.last_pass = time.time()
-        snap = snapshot_shared(self.path(), self.ops) if snap is None else snap
+        errors = []
+        snap = snapshot_shared(self.path(), self.ops, errors) if snap is None else snap
         if snap is None:
+            self.status = {"at": time.time(), "found": None, "sent": 0, "failed": 0, "error": errors[0] if errors else None}
             return
+        self.status = {"at": time.time(), "found": len(snap), "sent": 0, "failed": 0, "error": None}
+        try:
+            self._sync_pass(snap)
+        except Exception as e:
+            self.status["error"] = "LPL could not be reached: %s" % e
+            raise
+        finally:
+            with self.lock:
+                self.save()
+
+    NET_FAILS = 3
+
+    def _failed(self, name, err, network):
+        """One item that could not be sent; True when the pass should stop (LPL unreachable)."""
+        log.warning("shared upload of %s failed: %s", name, err)
+        self.status["failed"] += 1
+        self.status["error"] = "“%s” could not be sent: %s" % (name, err)
+        self._net_fails = self._net_fails + 1 if network else 0
+        return self._net_fails >= self.NET_FAILS
+
+    def _sync_pass(self, snap):
+        self._net_fails = 0
         srv = self.agent.srv
         aid = urllib.parse.quote(self.agent.cfg["id"])
         listed = srv.json("GET", "/api/shared?agent=%s&since=0" % aid)
@@ -1235,7 +1279,11 @@ class SharedSync:
             for key, st in list(items.items()):
                 if st.get("state") == "conflict" and st.get("id") not in open_conf:
                     self.resolved(key, st, by_id.get(st.get("id")), present.get(key))
-            for key, body in snap.items():
+            # newest first: darktable gives a new style or preset the highest row, so the snapshot's order reversed
+            stop = False
+            for key, body in reversed(list(snap.items())):
+                if stop:
+                    break
                 h = present[key]
                 st = items.get(key)
                 cur = by_key.get(key)
@@ -1243,22 +1291,24 @@ class SharedSync:
                     if cur and not cur["deleted"] and cur["hash"] == h:  # first sync: the same item is already there
                         items[key] = {"id": cur["id"], "rev": cur["rev"], "local_hash": h, "state": "ok"}
                         continue
-                    self.put(key, body, h, 0)
+                    stop = self.put(key, body, h, 0)
                     continue
                 if st.get("state") == "conflict":
                     continue  # not uploaded again until it is resolved
                 if h != st.get("local_hash"):
-                    self.put(key, body, h, st.get("rev") or 0)
+                    stop = self.put(key, body, h, st.get("rev") or 0)
                 elif cur and not cur["deleted"] and cur["hash"] == h and cur["rev"] > (st.get("rev") or 0):
                     st["rev"] = cur["rev"]  # e.g. "keep mine" chosen in LPL: the current revision is this copy
             for key, st in list(items.items()):
+                if stop:
+                    break
                 if key in snap or st.get("local_hash") is None or st.get("state") == "conflict" or not st.get("id"):
                     continue
                 cur = by_id.get(st["id"])
                 if cur and cur["deleted"]:  # deleted here and elsewhere
                     st.update(rev=cur["rev"], local_hash=None, state="ok")
                     continue
-                self.delete(key, st)
+                stop = self.delete(key, st)
             self.save()
         self.send_state()
 
@@ -1270,12 +1320,13 @@ class SharedSync:
             st.update(local_hash=h, state="ok")  # not a local change until the update overwrites it
 
     def put(self, key, body, h, base_rev):
+        """Upload one item. Returns True when the pass should stop (LPL unreachable), else False."""
         kind, op, ver, name = json.loads(key)
         q = {"kind": kind, "operation": op, "op_version": ver, "name": name, "hash": h, "changed_at": time.time(),
              "base_rev": base_rev, "body": body}
         items = self.data["items"]
         try:
-            r = self.agent.srv.json("PUT", "/api/shared?agent=%s" % urllib.parse.quote(self.agent.cfg["id"]), q)
+            r = self.agent.srv.json("PUT", "/api/shared?agent=%s" % urllib.parse.quote(self.agent.cfg["id"]), q, timeout=60)
         except urllib.error.HTTPError as e:
             if e.code == 409:
                 try:
@@ -1284,16 +1335,23 @@ class SharedSync:
                     it = {}
                 st = items.setdefault(key, {"id": it.get("id"), "rev": base_rev, "local_hash": None, "state": "ok"})
                 st.update(id=it.get("id", st.get("id")), state="conflict")
-                return
-            log.warning("shared upload of %s failed: %s", name, e)
-            return
+                self._net_fails = 0
+                return False
+            return self._failed(name, http_error_text(e), network=e.code >= 500)
+        except Exception as e:  # a timeout, a dropped connection, a body that cannot be written as JSON
+            return self._failed(name, e, network=isinstance(e, (OSError, urllib.error.URLError)))
+        self._net_fails = 0
+        self.status["sent"] += 1
         st = items.setdefault(key, {})
         if r.get("decided") == "theirs":  # newest wins and the other copy is newer: it waits for the next update
             st.update(id=r["id"], rev=st.get("rev") or 0, local_hash=h, state="ok")
         else:
             st.update(id=r["id"], rev=r["rev"], local_hash=h, state="ok")
+        return False
 
     def delete(self, key, st):
+        """Upload one deletion. Returns True when the pass should stop (LPL unreachable), else False."""
+        name = json.loads(key)[3]
         try:
             r = self.agent.srv.json("DELETE", "/api/shared/%d?agent=%s&base_rev=%d&changed_at=%.3f" % (st["id"], urllib.parse.quote(self.agent.cfg["id"]), st.get("rev") or 0, time.time()))
         except urllib.error.HTTPError as e:
@@ -1302,12 +1360,18 @@ class SharedSync:
             elif e.code == 404:
                 self.data["items"].pop(key, None)
             else:
-                log.warning("shared deletion failed: %s", e)
-            return
+                return self._failed(name, http_error_text(e), network=e.code >= 500)
+            self._net_fails = 0
+            return False
+        except Exception as e:
+            return self._failed(name, e, network=isinstance(e, (OSError, urllib.error.URLError)))
+        self._net_fails = 0
+        self.status["sent"] += 1
         if r.get("decided") == "theirs":
             st.update(local_hash=None, state="ok")
         else:
             st.update(rev=r["rev"], local_hash=None, state="ok")
+        return False
 
     def send_state(self):
         with self.lock:
@@ -1699,6 +1763,7 @@ class Agent:
                 "agent_started": AGENT_STARTED,
                 "local_url": LOCAL["url"] or HOST["url"], "local_error": LOCAL["error"] or HOST["error"],
                 **({"shared_update": self.shared.update} if self.shared.active() else {}),
+                **({"shared_status": self.shared.status} if self.shared.active() and self.shared.status else {}),
                 **({"luts": self.luts.status} if self.luts.active() and self.luts.status else {}),
                 **({"render_unavailable": render_unavailable(self.cfg)} if not self.renderer.available() else {}),
                 **({"render": self.render_progress} if getattr(self, "render_progress", None) else {}),

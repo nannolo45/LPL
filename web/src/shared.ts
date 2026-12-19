@@ -15,7 +15,10 @@ export interface SharedDevice {
   id: string; name: string; os: string | null; phone: boolean; online: boolean; policy: 'ask' | 'newest'
   update: 'waiting_for_darktable' | 'applying' | null; darktable_running: boolean
   job: { id: number; status: string } | null; waiting: SharedWaiting[]; conflicts: SharedConflict[]
+  /** a PC agent's last look at darktable's database (agent 0.3.1 and later; null before) */
+  status?: SharedStatus | null
 }
+export interface SharedStatus { at: number; found: number | null; sent: number; failed: number; error: string | null }
 export interface SharedOverview { policy: 'ask' | 'newest'; devices: SharedDevice[]; items: (SharedItem & { devices: Record<string, SharedDot> })[] }
 export type Choice = 'mine' | 'theirs' | 'both'
 export type DeleteChoice = 'delete' | 'keep'
@@ -88,3 +91,14 @@ export function lastChange(i: Pick<SharedItem, 'device_name' | 'device_id' | 'ch
 }
 
 export const countLabel = (n: number) => plural(n, 'item', 'items')
+
+/** What a PC last sent: "Last check 15:40 · 214 on this PC · 3 sent" and, when something failed, why. null = nothing to say. */
+export function statusLine(st: SharedStatus | null | undefined, when: (t: number) => string): { text: string; problem: string | null } | null {
+  if (!st) return null
+  const parts = [`Last check ${when(st.at)}`]
+  if (st.found != null) parts.push(`${st.found} in darktable here`)
+  if (st.sent) parts.push(`${st.sent} sent`)
+  if (st.failed) parts.push(`${plural(st.failed, 'could not be sent', 'could not be sent')}`)
+  const problem = st.error ? (st.failed > 1 ? `${st.error} (and ${st.failed - 1} more; see the agent log)` : st.error) : null
+  return { text: parts.join(' · '), problem }
+}

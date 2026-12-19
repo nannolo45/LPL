@@ -322,6 +322,7 @@ def shared_devices():
         devices.append({"id": aid, "name": a["name"] or aid, "os": a["os"], "phone": a["os"] == "android", "online": a["online"],
                         "policy": policy_of(c, aid), "update": st.get("shared_update"),
                         "darktable_running": bool(st.get("darktable_running")),
+                        "status": st.get("shared_status") if isinstance(st.get("shared_status"), dict) else None,
                         "job": dict(job) if job else None, "waiting": w, "conflicts": k})
         states = {r["item_id"]: r for r in c.execute("SELECT * FROM shared_state WHERE agent_id=?", (aid,))}
         per[aid] = (states, {x["id"] for x in w}, {x["id"] for x in k})
