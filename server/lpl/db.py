@@ -279,6 +279,8 @@ def migrate(c: sqlite3.Connection) -> None:
     autotag.migrate(c)
     from . import shared  # shared darktable styles, presets and module layouts (R11)
     shared.migrate(c)
+    from . import sameness  # same result on every device (19 Dec 2026)
+    sameness.migrate(c)
     from . import luts  # the LUT folder (R19)
     luts.migrate(c)
     from . import exports  # photo_exports.upload_id (R20)

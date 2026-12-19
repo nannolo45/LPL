@@ -1172,6 +1172,8 @@ from . import luts  # noqa: E402  the LUT folder: lut 3D files carried between d
 app.include_router(transfers.router)
 app.include_router(identity.router)
 app.include_router(shared.router)
+from . import sameness  # noqa: E402  same result on every device (sameness.py)
+app.include_router(sameness.router)
 app.include_router(luts.router)
 app.include_router(tokens.router)  # per-device tokens (R7)
 from . import hosting  # noqa: E402  a PC hosting its own folders for its other devices (docs/host-from-pc.md)

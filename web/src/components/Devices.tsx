@@ -13,6 +13,7 @@ import { updatePreviews } from './RenderProgress'
 import { devicesApi, refreshStatus } from '../devicesApi'
 import { SharedSection } from './Shared'
 import { LutSection } from './Luts'
+import { SamenessSection } from './Sameness'
 import { ProgressBar, useTick } from './EditRecord'
 import { SettingsDialog } from './Shortcuts'
 import { boxState, bulkActions, prune, rangeIds, RowKind, Selection, SelRow, toggleGroup, toggleId } from '../selection'
@@ -540,6 +541,7 @@ export function DevicesView() {
           <StalePreviews phone />
           <SharedSection phone now={now} />
           <LutSection phone now={now} />
+          <SamenessSection phone now={now} />
           <RecentHandoffs now={now} act={act} phone />
           <div style={{ padding: '4px 2px' }}>{settingsLink}</div>
         </div>
@@ -560,6 +562,7 @@ export function DevicesView() {
           <StalePreviews />
           <SharedSection phone={false} now={now} />
           <LutSection phone={false} now={now} />
+          <SamenessSection phone={false} now={now} />
           <RecentHandoffs now={now} act={act} />
         </div>
       )}
