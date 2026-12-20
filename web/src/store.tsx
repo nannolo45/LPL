@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { editPayload, nestedName } from './stripedit'
-import { Agent, api, Filters, Photo, SeriesFolder, SeriesInfo, SortLevel, Tag } from './api'
+import { Agent, api, COPY, Filters, Photo, pidOf, SeriesFolder, SeriesInfo, SortLevel, Tag } from './api'
 import { keysOf } from './shortcuts'
 import { agentLabel, needsDeviceChoice } from './devices'
 import { closeTabsIn, reopenTabsIn, type ClosedTabs } from './phonetabs'
@@ -227,7 +227,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!ps.length) return
     const by = new Map(ps.map(p => [p.id, p]))
     setItems(prev => prev.map(p => (by.has(p.id) ? { ...p, ...by.get(p.id)! } : p)))
-    setCache(prev => { const n = new Map(prev); ps.forEach(p => n.set(p.id, { ...(n.get(p.id) || {}), ...p })); return n })
+    setCache(prev => {
+      const n = new Map(prev); ps.forEach(p => n.set(p.id, { ...(n.get(p.id) || {}), ...p }))
+      for (const [k, v] of n) if (k >= COPY && by.has(pidOf(k))) n.set(k, { ...v, ...by.get(pidOf(k))!, id: k, photo: pidOf(k) })  // copies on a board show the same photo
+      return n
+    })
   }, [])
 
   // keep the selection's photo data available even when they scroll out / are filtered away

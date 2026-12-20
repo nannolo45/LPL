@@ -1003,7 +1003,6 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
   const pasteFrame = async () => {
     const c = clip
     if (!c || sid == null || pasting) return
-    if (!c.cut && c.from.kind === target.kind && c.from.id === target.id) { s.toast('A photo can be on a board only once: paste the copy on another board (or cut it to move it here)'); return }
     const w = wrap.current
     const cx = w ? (w.scrollLeft + w.clientWidth / 2) / zoom + ox : undefined, cy = w ? (w.scrollTop + w.clientHeight / 2) / zoom + oy : undefined
     setPasting(true)
@@ -1247,7 +1246,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                   const title = `Paste “${clip.label}” (${clip.n} photo${clip.n === 1 ? '' : 's'}, ${clip.cut ? 'cut' : 'copied'}${here ? ' on this board' : clip.board ? ` from “${clip.board}”` : ''}) in the middle of the view (${keysOf('pasteFrame').join(', ') || 'no key'})`
                   return <>
                     <span className="sep" />
-                    <button className="bpaste" disabled={pasting || (here && !clip.cut)} title={here && !clip.cut ? 'Copied on this board: paste it on another board (a photo can be on a board only once)' : title} aria-label={title} onClick={pasteFrame}>{TOOL_ICONS.paste}</button>
+                    <button className="bpaste" disabled={pasting} title={title} aria-label={title} onClick={pasteFrame}>{TOOL_ICONS.paste}</button>
                     <button className="bpaste-x" title="Empty the clipboard" aria-label="Empty the clipboard" onClick={() => setClip(null)}>×</button>
                   </>
                 })()}

@@ -294,6 +294,23 @@ def migrate(c: sqlite3.Connection) -> None:
     c.commit()
 
 
+# A photo can lie on a board (and so be in a series) more than once. Each extra copy is an *entry* whose id is
+# photo id + k * COPY (k = 1, 2, ...), kept in the photo_id column of series_items / folder_items; the first entry of
+# a photo is the photo id itself, so libraries from before copies need no change. Join photos ON p.id = photo_id % COPY.
+COPY = 1000000000
+
+
+def pid_of(entry: int) -> int:
+    """The photo an entry (a place on a board / in a series) shows."""
+    return int(entry) % COPY
+
+
+def drop_orphan_copies(c) -> None:
+    """Copies of photos that are no longer in the library (the first entries go with the photo)."""
+    for t in ("series_items", "folder_items"):
+        c.execute("DELETE FROM %s WHERE photo_id >= ? AND (photo_id %% ?) NOT IN (SELECT id FROM photos)" % t, (COPY, COPY))
+
+
 def now() -> float:
     return time.time()
 

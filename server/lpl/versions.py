@@ -396,14 +396,14 @@ def decorate(items: list, pins: Dict[int, Optional[int]]) -> None:
     """Items are photo dicts (api.photo_dicts); pins maps photo id -> pinned version (or None). Adds `pin` (the
     pinned number, None when the entry follows the cover) and `show` (the version the entry shows: the pin if that
     version still exists, else the photo's cover)."""
-    ids = [it["id"] for it in items if pins.get(it["id"]) is not None]
+    ids = [db.pid_of(it["id"]) for it in items if pins.get(it["id"]) is not None]  # an entry may be a copy (db.COPY)
     have = set()
     if ids:
         for r in db.conn().execute("SELECT photo_id, n FROM photo_versions WHERE photo_id IN (%s)" % ",".join(map(str, ids))).fetchall():
             have.add((r["photo_id"], r["n"]))
     for it in items:
         pin = pins.get(it["id"])
-        if pin is not None and (it["id"], pin) not in have and pin != 0:
+        if pin is not None and (db.pid_of(it["id"]), pin) not in have and pin != 0:
             pin = None  # that version is gone
         it["pin"] = pin
         it["show"] = pin if pin is not None else it.get("cover", 0)
@@ -413,7 +413,7 @@ def set_pin(table: str, key: str, owner: int, pid: int, n: Optional[int]) -> Non
     """Pin a version to a series entry or a folder-board entry (n None: follow the cover). Caller holds write_lock.
     Raises KeyError for a version the photo does not have."""
     c = db.conn()
-    if n is not None and n != 0 and not row_of(pid, n):
+    if n is not None and n != 0 and not row_of(db.pid_of(pid), n):
         raise KeyError(n)
     if not c.execute("SELECT 1 FROM %s WHERE %s=? AND photo_id=?" % (table, key), (owner, pid)).fetchone():
         raise LookupError(pid)

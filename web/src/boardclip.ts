@@ -1,5 +1,5 @@
-// The board clipboard: one frame copied or cut (with the frames and photos in it), to paste on another board, or
-// (cut) somewhere else on the same one. Kept in localStorage so it survives a reload and is shared by every tab of
+// The board clipboard: one frame copied or cut (with the frames and photos in it), to paste on any board (a photo
+// that is there already gets a second place: a copy, see COPY in api.ts); cut and pasted on its own board it moves. Kept in localStorage so it survives a reload and is shared by every tab of
 // this browser; the paste itself happens on the server (POST /api/board/paste, server/lpl/series.py).
 import { useEffect, useState } from 'react'
 import type { Target } from './api'

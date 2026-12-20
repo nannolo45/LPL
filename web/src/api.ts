@@ -1,5 +1,13 @@
+/** A photo can lie on a board (and be in a series) more than once: each extra place is an entry whose id is
+ *  photo id + k * COPY (server/lpl/db.py). The server answers routes like /api/photos/<entry> for the photo. */
+export const COPY = 1_000_000_000
+export const pidOf = (id: number) => id % COPY
+
 export interface Photo {
+  /** the photo's id; on a board or a strip: the entry's (a copy's id is photo id + k * COPY, see `photo`) */
   id: number
+  /** a copy on a board / in a series: the photo's own id */
+  photo?: number
   relpath: string
   folder: string
   filename: string

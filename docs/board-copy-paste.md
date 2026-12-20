@@ -15,6 +15,21 @@ desktop and on the phone (20 Dec 2026).
 - Cut: once pasted it leaves the board it came from: off a series' board the photos leave that series; on a linked folder
   board the series that frame was is deleted (and a group frame's subfolder dissolved), and the new series takes back its name.
   Cutting and pasting on the same board moves the frame there.
-- A photo can be on a board only once, so a copy can't be pasted on the board it came from (refused with a message).
+- A photo can be on a board (and in a series) more than once (Tom chose this on 20 Dec 2026, linked boards too). A
+  paste puts a second place for a photo that is on the target board already, so a copy can be pasted on its own board.
 - Board undo can't take a paste back (it reaches another board): the undo history of that board is cleared after a paste.
 - Notes and arrows inside the frame are not copied.
+
+## Copies of a photo (entries)
+
+- An extra place of a photo is an *entry* with id `photo id + k * COPY` (COPY = 1 000 000 000, `server/lpl/db.py`),
+  stored in the `photo_id` column of `series_items` / `folder_items`. The first place is the photo id itself, so older
+  libraries need no migration. SQL that joins photos uses `p.id = photo_id % 1000000000`.
+- Order, membership (a copy lies in a frame like any photo, so on a linked folder board a photo can be in two series of
+  one folder), numbers and the strip work per entry. Tags are per photo: a series tag goes only when no place of the
+  photo is left in that series (`series.still_tags`).
+- Photo dicts for entries carry `id` = the entry and `photo` = the photo (`api.photo_dicts`). `/api/photos/<entry>/…`
+  and `/api/preview/<entry>` are rewritten to the photo (middleware in `api.py`); meta, hide, edit jobs and downloads
+  take entries as their photo.
+- Not covered: Send to NAS sends only the first place of each photo; the library and filters list a photo once; the
+  inspector's "position" shows its first place.
