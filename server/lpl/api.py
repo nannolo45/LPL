@@ -1212,6 +1212,8 @@ from . import autorender  # noqa: E402
 app.include_router(autorender.router)
 from . import notices  # noqa: E402
 app.include_router(notices.router)
+from . import selfupdate  # noqa: E402  update LPL from the app: pull the new image, swap the container (docs/self-update.md)
+app.include_router(selfupdate.router)
 
 
 def list_agents() -> List[dict]:
