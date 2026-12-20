@@ -70,17 +70,59 @@ def test_copy_series_frame_to_another_series(lib):
     assert board_ids(ok(c.get("/api/series/%d/board" % a))) == sorted(ids[:3])  # a copy: the source keeps them
 
 
-def test_same_board_copy_refused_cut_moves(lib):
+COPY = 1000000000
+
+
+def test_same_board_copy_makes_copies_and_cut_moves(lib):
     c, ids = lib
     a, fa = series_with_frame(c, uniq("A"), ids[:2])
     t = {"kind": "series", "id": a}
-    assert c.post("/api/board/paste", json={"from": t, "frame": fa["id"], "to": t, "cx": 2000, "cy": 2000}).status_code == 409
-    r = ok(c.post("/api/board/paste", json={"from": t, "frame": fa["id"], "to": t, "cut": True, "cx": 2000, "cy": 2000}))
-    assert r["moved"] and not r["below"]
+    r = ok(c.post("/api/board/paste", json={"from": t, "frame": fa["id"], "to": t, "cx": 2000, "cy": 2000}))
+    assert not r["moved"] and r["n"] == 2
     bd = ok(c.get("/api/series/%d/board" % a))
-    f = bd["frames"][0]
-    assert abs(f["x"] + f["w"] / 2 - 2000) <= 20 and board_ids(bd) == sorted(ids[:2])
-    assert all(f["x"] <= p["x"] <= f["x"] + f["w"] for p in bd["items"])
+    assert len(bd["frames"]) == 2 and len(bd["items"]) == 4
+    copies = [p for p in bd["items"] if p["id"] >= COPY]
+    assert sorted(p["photo"] for p in copies) == sorted(ids[:2]) and all(p["id"] % COPY == p["photo"] for p in copies)
+    # the strip and the order hold the photo twice; the series counts both places
+    strip = ok(c.get("/api/series/%d/strip" % a))
+    got = [p["id"] for ln in strip["lanes"] for p in ln["photos"]]
+    assert len(got) == 4 and sorted(x % COPY for x in got) == sorted(ids[:2] * 2)
+    # copy again: a second copy (k = 2)
+    ok(c.post("/api/board/paste", json={"from": t, "frame": fa["id"], "to": t, "cx": 4000, "cy": 4000}))
+    assert {p["id"] // COPY for p in ok(c.get("/api/series/%d/board" % a))["items"]} == {0, 1, 2}
+    # taking one copy off keeps the photo's series tag; taking every place off drops it
+    tag = "series|" + ok(c.get("/api/series/%d/board" % a))["series"]["name"]
+    ok(c.post("/api/series/%d/remove" % a, json={"ids": [ids[0], ids[0] + COPY]}))
+    assert tag in ok(c.get("/api/photos/%d" % ids[0]))["tags"]
+    ok(c.post("/api/series/%d/remove" % a, json={"ids": [ids[0] + 2 * COPY]}))
+    assert tag not in ok(c.get("/api/photos/%d" % ids[0]))["tags"]
+    # cut and paste on the same board moves the frame
+    fb = ok(c.get("/api/series/%d/board" % a))["frames"][0]
+    r = ok(c.post("/api/board/paste", json={"from": t, "frame": fb["id"], "to": t, "cut": True, "cx": 8000, "cy": 8000}))
+    assert r["moved"]
+    f = next(x for x in ok(c.get("/api/series/%d/board" % a))["frames"] if x["id"] == fb["id"])
+    assert abs(f["x"] + f["w"] / 2 - 8000) <= 20
+
+
+def test_copy_on_linked_folder_board_puts_photo_in_two_series(lib):
+    c, ids = lib
+    fid = ok(c.post("/api/series-folders", json={"name": uniq("Folder")}))["id"]
+    name = uniq("Naxos")
+    s1 = ok(c.post("/api/series", json={"name": name, "folder_id": fid, "ids": ids[:3]}))["id"]
+    fr = next(f for f in ok(c.get("/api/series-folders/%d/board" % fid))["frames"] if f["series_id"] == s1)
+    t = {"kind": "folder", "id": fid}
+    ok(c.post("/api/board/paste", json={"from": t, "frame": fr["id"], "to": t, "cx": 3000, "cy": 3000}))
+    mine = [s for s in ok(c.get("/api/series"))["series"] if s["folder_id"] == fid]
+    assert len(mine) == 2 and all(s["count"] == 3 for s in mine)
+    other = next(s for s in mine if s["id"] != s1)
+    tags = ok(c.get("/api/photos/%d" % ids[0]))["tags"]
+    assert any(x.endswith("|" + name) for x in tags) and any(x.endswith("|" + other["name"]) for x in tags)
+    bd = ok(c.get("/api/series-folders/%d/board" % fid))
+    assert len(bd["items"]) == 6 and {p["series_id"] for p in bd["items"]} == {s1, other["id"]}
+    # the library shows the photo once
+    q = ok(c.post("/api/photos/query", json={"filters": {"series_folder": fid}}))
+    got = [p["id"] for p in (q.get("items") or q.get("photos") or [])]
+    assert sorted(got) == sorted(ids[:3])
 
 
 def test_cut_series_frame_into_linked_folder(lib):
@@ -119,3 +161,14 @@ def test_cut_folder_series_to_another_folder_keeps_its_name(lib):
     assert [s["name"] for s in moved] == [name] and moved[0]["count"] == 4
     assert ok(c.get("/api/series-folders/%d/board" % f1))["items"] == []
     assert board_ids(ok(c.get("/api/series-folders/%d/board" % f2))) == sorted(ids[:4])
+
+
+def test_copy_entry_routes_reach_the_photo(lib):
+    c, ids = lib
+    e = ids[0] + COPY
+    assert c.get("/api/photos/%d" % e).json()["id"] == ids[0]
+    assert c.get("/api/preview/%d?s=t" % e).status_code in (200, 202, 404) and c.get("/api/preview/%d?s=t" % e).status_code == c.get("/api/preview/%d?s=t" % ids[0]).status_code
+    r = ok(c.post("/api/meta", json={"ids": [e, ids[0]], "rating": 3}))
+    assert [p["id"] for p in r["items"]] == [ids[0]] and r["items"][0]["rating"] == 3
+    got = ok(c.post("/api/photos/get", json={"ids": [e]}))["items"]
+    assert got[0]["id"] == e and got[0]["photo"] == ids[0]

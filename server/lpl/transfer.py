@@ -283,6 +283,7 @@ def _delete_local(pid: int) -> None:
         c.execute("DELETE FROM %s WHERE photo_id=?" % t, (pid,))
     c.execute("DELETE FROM photos WHERE id=?", (pid,))
     c.execute("DELETE FROM sent WHERE photo_id=?", (pid,))
+    db.drop_orphan_copies(c)
     for pv in media.preview_paths(pid):
         try:
             pv.unlink()

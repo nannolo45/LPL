@@ -262,9 +262,10 @@ def _ids(raw: str) -> List[int]:
     ids: List[int] = []
     seen = set()
     for x in (raw or "").replace(" ", "").split(","):
-        if x.isdigit() and int(x) not in seen:
-            seen.add(int(x))
-            ids.append(int(x))
+        n = db.pid_of(int(x)) if x.isdigit() else None  # a copy on a board (db.COPY) is its photo
+        if n is not None and n not in seen:
+            seen.add(n)
+            ids.append(n)
     return ids[:MAX_IDS]
 
 

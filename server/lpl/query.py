@@ -198,24 +198,25 @@ def build_where(f: Dict[str, Any]) -> Tuple[str, List[Any], str]:
         args.append(str(d2)[:10] + "~")  # '~' sorts after any time part, so the whole end day counts
     not_in = f.get("not_in_series")
     if not_in:
-        where.append("p.id NOT IN (SELECT photo_id FROM series_items WHERE series_id=%d)" % int(not_in))
+        where.append("p.id NOT IN (SELECT photo_id %% 1000000000 FROM series_items WHERE series_id=%d)" % int(not_in))
     if f.get("no_series"):  # in no series at all (the strip's photo panel: "Not in a series yet")
-        where.append("p.id NOT IN (SELECT photo_id FROM series_items)")
+        where.append("p.id NOT IN (SELECT photo_id % 1000000000 FROM series_items)")
     not_in_folder = f.get("not_in_series_folder")
     if not_in_folder:  # in none of the series of a series folder and its subfolders
         from . import series as series_mod
         sids = [x["id"] for x in series_mod.series_under(series_mod.db.conn(), int(not_in_folder))] or [0]
-        where.append("p.id NOT IN (SELECT photo_id FROM series_items WHERE series_id IN (%s))" % ",".join(str(int(i)) for i in sids))
+        where.append("p.id NOT IN (SELECT photo_id %% 1000000000 FROM series_items WHERE series_id IN (%s))" % ",".join(str(int(i)) for i in sids))
     series = f.get("series")
     if series:
-        join = " JOIN series_items si ON si.photo_id=p.id AND si.series_id=%d" % int(series)
+        # a photo in the series more than once (copies, db.COPY) is listed once, at its first place
+        join = " JOIN (SELECT photo_id %% 1000000000 photo_id, MIN(COALESCE(ord, 999999)) ord, MIN(x) x, MIN(y) y FROM series_items WHERE series_id=%d GROUP BY photo_id %% 1000000000) si ON si.photo_id=p.id" % int(series)
     sfolder = f.get("series_folder")
     if sfolder and not series:  # every series of a series folder and of its subfolders, in tree order, each in its own order
         from . import series as series_mod
         sids = [x["id"] for x in series_mod.series_under(series_mod.db.conn(), int(sfolder))]
         rank = " ".join("WHEN %d THEN %d" % (sid, k) for k, sid in enumerate(sids)) or "WHEN 0 THEN 0"
-        join = (" JOIN (SELECT si0.photo_id, MIN((CASE si0.series_id %s END) * 1000000 + COALESCE(si0.ord, 999999)) AS ord FROM series_items si0 "
-                "WHERE si0.series_id IN (%s) GROUP BY si0.photo_id) si ON si.photo_id=p.id" % (rank, ",".join(str(i) for i in sids) or "0"))
+        join = (" JOIN (SELECT si0.photo_id %% 1000000000 photo_id, MIN((CASE si0.series_id %s END) * 1000000 + COALESCE(si0.ord, 999999)) AS ord FROM series_items si0 "
+                "WHERE si0.series_id IN (%s) GROUP BY si0.photo_id %% 1000000000) si ON si.photo_id=p.id" % (rank, ",".join(str(i) for i in sids) or "0"))
     look = [x for x in (f.get("look") or []) if x in ("bnw", "toned", "colour", "unsure", "unchecked")]
     if look:  # what auto-tagging found (the user's corrections count over the rule's verdict)
         v = "COALESCE(ao.verdict, ar.verdict)"

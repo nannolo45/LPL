@@ -213,13 +213,25 @@ def is_linked(s) -> bool:
     return bool(s["linked"]) and not s["folder_id"]
 
 
+def still_tags(c, pid: int) -> set:
+    """The series tags a photo carries through its entries now (any copy of it, db.COPY)."""
+    rows = c.execute("SELECT DISTINCT s.* FROM series_items si JOIN series s ON s.id=si.series_id WHERE si.photo_id %% %d = ?" % db.COPY, (pid,)).fetchall()
+    return {tag_of(s) for s in rows}
+
+
 def retag(moves: list) -> None:
     """moves: (photo id, tag to take off or None, tag to put on or None). One XMP write per photo."""
     if not config.write_series_tags:
         return
     groups: Dict[tuple, list] = {}
+    c = db.conn()
     for pid, old, new in moves:
         if old != new:
+            pid = db.pid_of(pid)  # an entry may be a copy (db.COPY): tags are the photo's
+            if old and old in still_tags(c, pid):  # another copy of it is still in that series
+                old = None
+                if not new:
+                    continue
             groups.setdefault((old, new), []).append(pid)
     for (old, new), ids in groups.items():
         body: Dict[str, Any] = {"ids": ids}
@@ -246,7 +258,7 @@ def write_order(c, sid: int, ids: List[int], unordered: List[int] = ()) -> None:
 
 def nums_of(c, sid: int) -> Dict[int, int]:
     """The number shown on a photo: its place among the series' photos that are in the order and not hidden."""
-    rows = c.execute("SELECT si.photo_id FROM series_items si JOIN photos p ON p.id=si.photo_id WHERE si.series_id=? AND si.ord IS NOT NULL "
+    rows = c.execute("SELECT si.photo_id FROM series_items si JOIN photos p ON p.id=si.photo_id % 1000000000 WHERE si.series_id=? AND si.ord IS NOT NULL "
                      "AND p.missing=0 AND COALESCE(p.hidden,0)=0 ORDER BY si.ord, si.photo_id", (sid,)).fetchall()
     return {r["photo_id"]: k + 1 for k, r in enumerate(rows)}
 
@@ -348,7 +360,7 @@ class Board:
         cols = FRAME_COLS + (",series_id,sub_id" if kind == "f" else "")
         self.frames = [dict(r) for r in c.execute("SELECT %s FROM %s WHERE %s=? ORDER BY id" % (cols, self.ft, self.key), (bid,)).fetchall()]
         self.items: Dict[int, dict] = {}
-        for r in c.execute("SELECT bi.photo_id id, bi.x, bi.y, p.width, p.height, p.orientation FROM %s bi LEFT JOIN photos p ON p.id=bi.photo_id "
+        for r in c.execute("SELECT bi.photo_id id, bi.x, bi.y, p.width, p.height, p.orientation FROM %s bi LEFT JOIN photos p ON p.id=bi.photo_id %% 1000000000 "
                            "WHERE bi.%s=?" % (self.it, self.key), (bid,)).fetchall():
             tw, th = api._tile(r["width"], r["height"], r["orientation"])
             self.items[r["id"]] = {"id": r["id"], "x": r["x"] or 0, "y": r["y"] or 0, "tw": tw, "th": th}
@@ -1468,7 +1480,7 @@ def _add_key(fid: int) -> str:
 def _lanes(c, fid: int) -> list:
     out = []
     for s in series_under(c, fid):
-        n = c.execute("SELECT COUNT(*) n FROM series_items si JOIN photos p ON p.id=si.photo_id WHERE si.series_id=? AND p.missing=0", (s["id"],)).fetchone()["n"]
+        n = c.execute("SELECT COUNT(*) n FROM series_items si JOIN photos p ON p.id=si.photo_id % 1000000000 WHERE si.series_id=? AND p.missing=0", (s["id"],)).fetchone()["n"]
         out.append({"id": s["id"], "name": s["name"], "color": s["color"] or "", "count": n, "folder_id": s["folder_id"],
                     "path": [p["name"] for p in folder_path(c, s["folder_id"])[1:]]})
     return out
@@ -1480,7 +1492,7 @@ def _groups(c, fid: int) -> list:
     for k, r, depth in tree_rows(c, fid):
         if k == "f":
             su = series_under(c, r["id"])
-            n = c.execute("SELECT COUNT(*) n FROM series_items si JOIN photos p ON p.id=si.photo_id WHERE p.missing=0 AND si.series_id IN (%s)"
+            n = c.execute("SELECT COUNT(*) n FROM series_items si JOIN photos p ON p.id=si.photo_id %% 1000000000 WHERE p.missing=0 AND si.series_id IN (%s)"
                           % (",".join(str(x["id"]) for x in su) or "0")).fetchone()["n"]
             out.append({"id": r["id"], "name": r["name"], "color": r["color"] or "", "parent_id": r["parent_id"], "depth": depth,
                         "series_count": len(su), "count": n})
@@ -1602,7 +1614,7 @@ def folder_board_save(fid: int, body: Dict[str, Any] = Body(...)):
             pid, x, y = int(it["id"]), float(it.get("x", 0)), float(it.get("y", 0))
             if pid in have:
                 c.execute("UPDATE folder_items SET x=?, y=? WHERE folder_id=? AND photo_id=?", (x, y, fid, pid))
-            elif c.execute("SELECT 1 FROM photos WHERE id=?", (pid,)).fetchone():
+            elif c.execute("SELECT 1 FROM photos WHERE id=?", (db.pid_of(pid),)).fetchone():  # a copy (db.COPY) of a photo too
                 c.execute("INSERT INTO folder_items(folder_id,photo_id,x,y) VALUES(?,?,?,?)", (fid, pid, x, y))
         gone = [int(i) for i in body.get("remove") or []]
         if gone:
@@ -1718,7 +1730,7 @@ def _match_folder(fid: int, filters: Dict[str, Any], sort: List[Dict[str, str]])
     c = db.conn()
     where, args, join = query.build_where(f)
     total = c.execute("SELECT COUNT(*) n FROM photos p%s WHERE %s" % (join, where), args).fetchone()["n"]
-    where += " AND p.id NOT IN (SELECT si.photo_id FROM series_items si JOIN series sx ON sx.id=si.series_id WHERE sx.folder_id IN (%s))" \
+    where += " AND p.id NOT IN (SELECT si.photo_id %% 1000000000 FROM series_items si JOIN series sx ON sx.id=si.series_id WHERE sx.folder_id IN (%s))" \
         % ",".join(str(i) for i in folder_ids(c, root_of(c, int(fid))))
     order = query.build_order(sort or [{"f": "taken", "d": "asc"}, {"f": "name", "d": "asc"}], 1, False)
     rows = c.execute("SELECT p.id, p.folder, p.preview_ver FROM photos p%s WHERE %s ORDER BY %s" % (join, where, order), args).fetchall()
@@ -2556,6 +2568,23 @@ def _pins(c, kind: str, bid: int, pids: List[int]) -> Dict[int, Any]:
     return {r["photo_id"]: r["version"] for r in rows if r["version"] is not None}
 
 
+def _new_entries(c, kind: str, bid: int, b: Board, pids: List[int]) -> Dict[int, int]:
+    """Entry ids for photos pasted onto a board (pids may be entries themselves): the photo's own id where it is not
+    on that board yet, else its next free copy (photo id + k * db.COPY)."""
+    taken = set(b.items)
+    if kind == "f":  # a folder's series hold entries that may be off its board
+        taken |= set(members(c, bid)[0])
+    out: Dict[int, int] = {}
+    for e in pids:
+        pid = db.pid_of(e)
+        k = 0
+        while pid + k * db.COPY in taken:
+            k += 1
+        out[e] = pid + k * db.COPY
+        taken.add(out[e])
+    return out
+
+
 @router.post("/api/board/paste")
 def board_paste(body: Dict[str, Any] = Body(...)):
     """Paste a frame copied or cut on a board: the frame, the frames inside it and its photos, laid out the same way.
@@ -2563,8 +2592,8 @@ def board_paste(body: Dict[str, Any] = Body(...)):
     body: from {kind, id} (the board it was copied on), frame (its id there), to {kind, id}, cx/cy (where its centre
     should go on the target board; when that spot is taken it goes below everything), cut (true: it leaves the board
     it came from). On the target the usual board rules apply: on a linked folder board each new frame becomes a
-    series (a frame holding frames a subfolder), and a photo that is already on that board moves into the copy (a
-    photo is on a board once). Copying onto the board it came from is refused for that reason; cutting there moves it."""
+    series (a frame holding frames a subfolder). A photo that is on the target board already gets a second place there
+    (a copy, db.COPY), so a copy can be pasted on the board it came from too; cutting and pasting there moves it."""
     cut = bool(body.get("cut"))
     with db.write_lock:
         c = db.conn()
@@ -2575,9 +2604,7 @@ def board_paste(body: Dict[str, Any] = Body(...)):
         if f is None:
             raise HTTPException(404, "that frame is no longer on its board")
         blk, pids = frame_block(sb, f)
-        same = (sk, sid) == (dk, did)
-        if same and not cut:
-            raise HTTPException(409, "a photo can be on a board only once: paste the copy on another board, or cut and paste to move the frame")
+        same = (sk, sid) == (dk, did) and cut  # cut and pasted on its own board: a move
         cx = body.get("cx")
         cy = body.get("cy")
         x = float(cx) - f["w"] / 2 if cx is not None else f["x"]
@@ -2585,14 +2612,17 @@ def board_paste(body: Dict[str, Any] = Body(...)):
         x, y = round(x / 20) * 20, round(y / 20) * 20
         skip_f = {g["id"] for g in blk} if same else set()
         below = False
-        if not _free_spot(db_, {"x": x, "y": y, "w": f["w"], "h": f["h"]}, set(pids), skip_f):
+        mine = set(pids) if same else set()
+        if not _free_spot(db_, {"x": x, "y": y, "w": f["w"], "h": f["h"]}, mine, skip_f):
             others = [g["y"] + g["h"] for g in db_.frames if g["id"] not in skip_f] + \
-                [it["y"] + it["th"] for p, it in db_.items.items() if p not in pids]
-            left = [g["x"] for g in db_.frames if g["id"] not in skip_f] + [it["x"] for p, it in db_.items.items() if p not in pids]
+                [it["y"] + it["th"] for p, it in db_.items.items() if p not in mine]
+            left = [g["x"] for g in db_.frames if g["id"] not in skip_f] + [it["x"] for p, it in db_.items.items() if p not in mine]
             x, y = (min(left) if left else 40), (max(others) + 80 if others else 40)
             below = True
         dx, dy = x - f["x"], y - f["y"]
-        places = [{"id": p, "x": round(sb.items[p]["x"] + dx), "y": round(sb.items[p]["y"] + dy)} for p in pids]
+        # each pasted photo's entry on the target: the photo itself, or a new copy where the photo is there already
+        tmap = {p: p for p in pids} if same else _new_entries(c, dk, did, db_, pids)
+        places = [{"id": tmap[p], "x": round(sb.items[p]["x"] + dx), "y": round(sb.items[p]["y"] + dy)} for p in pids]
         pins = _pins(c, sk, sid, pids) if not same else {}
         if sk == "f" and not same:  # a folder board: a series' pin wins over the board entry's (as the board shows it)
             mem, _ = members(c, sid)
@@ -2601,6 +2631,8 @@ def board_paste(body: Dict[str, Any] = Body(...)):
                     v = c.execute("SELECT version FROM series_items WHERE series_id=? AND photo_id=?", (mem[p], p)).fetchone()
                     if v and v["version"] is not None:
                         pins[p] = v["version"]
+        pins = {tmap[p]: v for p, v in pins.items()}
+        dst_ids = [tmap[p] for p in pids]
         src_sers = {g["series_id"] for g in blk if sk == "f" and g.get("series_id")}
         src_subs = sorted([g for g in blk if sk == "f" and g.get("sub_id")], key=lambda g: g["w"] * g["h"])
         moved = [dict(g, x=g["x"] + dx, y=g["y"] + dy) for g in blk]
@@ -2622,8 +2654,8 @@ def board_paste(body: Dict[str, Any] = Body(...)):
     warnings: List[str] = []
     made: list = []
     if dk == "s":
-        if pids:
-            api.series_add(did, {"ids": pids})
+        if dst_ids:
+            api.series_add(did, {"ids": dst_ids})
         cur = [dict(r) for r in db.conn().execute("SELECT %s FROM series_frames WHERE series_id=? ORDER BY id" % FRAME_COLS, (did,)).fetchall()]
         api.series_save(did, {"items": places, "frames": cur + new_frames})
     else:

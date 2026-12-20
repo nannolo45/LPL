@@ -20,6 +20,21 @@ from .config import config
 
 log = logging.getLogger("lpl.api")
 app = FastAPI(title="LightPhotoLibrary", version="0.1.0")
+
+
+@app.middleware("http")
+async def _entry_paths(request, call_next):
+    """A copy of a photo on a board (an entry, db.COPY) asks for its photo: /api/photos/<entry>/… and
+    /api/preview/<entry> are the photo's own routes."""
+    path = request.scope.get("path") or ""
+    if path.startswith(("/api/photos/", "/api/preview/")):
+        head, _, rest = path[5:].partition("/")
+        num, sep, tail = rest.partition("/")
+        if num.isdigit() and int(num) >= db.COPY:
+            new = "/api/%s/%d%s%s" % (head, db.pid_of(int(num)), sep, tail)
+            request.scope["path"] = new
+            request.scope["raw_path"] = new.encode()
+    return await call_next(request)
 AGENT_ONLINE_SECONDS = 15
 JOB_MAX_HANDOUTS = 3  # a job that was never reported done is handed out at most this often (see config.job_retry_seconds)
 
@@ -103,10 +118,18 @@ def photo_row(pid: int):
 def photo_dicts(ids: List[int]) -> List[dict]:
     if not ids:
         return []
-    where, args, join = query.build_where({"ids": ids})
+    # ids may be entries: a copy of a photo on a board / in a series (db.COPY) comes as the photo's dict with
+    # id = the entry and photo = the photo's own id
+    pids = list(dict.fromkeys(db.pid_of(i) for i in ids))
+    where, args, join = query.build_where({"ids": pids})
     rows = db.conn().execute("SELECT %s FROM photos p%s WHERE %s" % (query.SELECT_COLS, join, where), args).fetchall()
     by = {r["id"]: query.row_to_photo(r) for r in rows}
-    return [by[i] for i in ids if i in by]
+    out = []
+    for i in ids:
+        p = by.get(db.pid_of(i))
+        if p is not None:
+            out.append(p if i == p["id"] else dict(p, id=i, photo=p["id"]))
+    return out
 
 
 def category_tags() -> List[str]:
@@ -469,7 +492,7 @@ def set_meta(body: Dict[str, Any] = Body(...)):
     body: ids, rating, add_labels, remove_labels, toggle_label, attach, detach, title, description,
     version (R17: which version of each photo; absent = the cover version)
     """
-    ids = [int(i) for i in body.get("ids") or []]
+    ids = list(dict.fromkeys(db.pid_of(int(i)) for i in body.get("ids") or []))  # a copy on a board (db.COPY) is its photo
     if not ids:
         return {"items": [], "errors": []}
     ver = int(body["version"]) if body.get("version") is not None else None
@@ -537,7 +560,7 @@ def facets():
 @app.post("/api/photos/hide")
 def photos_hide(body: Dict[str, Any] = Body(...)):
     """Hide photos from the library views, or show them again. Only in LPL: nothing is written to the files."""
-    ids = [int(i) for i in body.get("ids") or []][:20000]
+    ids = list(dict.fromkeys(db.pid_of(int(i)) for i in body.get("ids") or []))[:20000]  # copies (db.COPY): their photo
     flag = 1 if body.get("hidden", True) else 0
     with db.write_lock:
         c = db.conn()
@@ -633,6 +656,7 @@ def folders_exclude(body: Dict[str, Any] = Body(...)):
                 for t in ("photo_labels", "photo_tags", "series_items", "folder_items", "sent"):
                     c.execute("DELETE FROM %s WHERE photo_id IN (%s)" % (t, qs), chunk)
                 c.execute("DELETE FROM photos WHERE id IN (%s)" % qs, chunk)
+            db.drop_orphan_copies(c)
             removed = len(ids)
             c.execute("DELETE FROM folder_order WHERE path=? OR path LIKE ? ESCAPE '\\'", (path, like))
         c.commit()
@@ -846,7 +870,7 @@ def series_list():
     c = db.conn()
     out = []
     for s in c.execute("SELECT * FROM series ORDER BY name COLLATE NOCASE").fetchall():
-        items = c.execute("SELECT si.photo_id id, p.preview_ver v FROM series_items si JOIN photos p ON p.id=si.photo_id "
+        items = c.execute("SELECT p.id id, p.preview_ver v FROM series_items si JOIN photos p ON p.id=si.photo_id % 1000000000 "
                           "WHERE si.series_id=? ORDER BY si.ord NULLS LAST LIMIT 8", (s["id"],)).fetchall()
         n = c.execute("SELECT COUNT(*) n FROM series_items WHERE series_id=?", (s["id"],)).fetchone()["n"]
         out.append({"id": s["id"], "name": s["name"], "count": n, "covers": [dict(i) for i in items], **series_mod.list_extra(s)})
@@ -973,8 +997,10 @@ def series_remove(sid: int, body: Dict[str, Any] = Body(...)):
             c.execute("DELETE FROM series_items WHERE series_id=? AND photo_id=?", (sid, pid))
         c.commit()
     series_mod.after_remove(sid, ids)
+    tag = series_mod.tag_of(s)
+    ids = [i for i in dict.fromkeys(db.pid_of(i) for i in ids) if tag not in series_mod.still_tags(db.conn(), i)]  # not while a copy stays
     if ids and config.write_series_tags:
-        set_meta({"ids": ids, "detach": [series_mod.tag_of(s)]})
+        set_meta({"ids": ids, "detach": [tag]})
     return {"ok": True}
 
 
@@ -1086,7 +1112,7 @@ def series_add_matching(sid: int, body: Dict[str, Any] = Body(...)):
         c = db.conn()
         frames = [dict(r) for r in c.execute("SELECT id,label,x,y,w,h,maybe,color,border FROM series_frames WHERE series_id=? ORDER BY id", (sid,)).fetchall()]
         items = [dict(r) for r in c.execute(
-            "SELECT si.photo_id id, si.x, si.y, p.width, p.height, p.orientation FROM series_items si JOIN photos p ON p.id=si.photo_id "
+            "SELECT si.photo_id id, si.x, si.y, p.width, p.height, p.orientation FROM series_items si JOIN photos p ON p.id=si.photo_id % 1000000000 "
             "WHERE si.series_id=?", (sid,)).fetchall()]
         for it in items:
             it["tw"], it["th"] = _tile(it["width"], it["height"], it["orientation"])
@@ -1316,6 +1342,9 @@ def job_create(body: Dict[str, Any] = Body(...)):
     kind = body.get("kind")
     if kind not in ("edit", "sync", "release", "open", "forget", "render"):
         raise HTTPException(400, "unknown job")
+    pl = body.get("payload")
+    if isinstance(pl, dict) and isinstance(pl.get("ids"), list):  # a copy on a board (db.COPY) is its photo
+        pl["ids"] = list(dict.fromkeys(db.pid_of(int(i)) for i in pl["ids"] if str(i).lstrip("-").isdigit()))
     if config.local:
         if kind not in ("edit", "open"):
             return {"id": 0, "agent_id": "local", "message": "Nothing to sync: local photos are edited in place."}
@@ -1390,18 +1419,18 @@ def _render_ids(c, body) -> list:
         return [i for i in want if i in have]
     cond = "edited=1" if body.get("all") else STALE_SQL
     if body.get("series") is not None:
-        rows = c.execute("SELECT p.id FROM series_items si JOIN photos p ON p.id=si.photo_id WHERE si.series_id=? AND "
+        rows = c.execute("SELECT p.id FROM series_items si JOIN photos p ON p.id=si.photo_id % 1000000000 WHERE si.series_id=? AND "
                          + cond + " ORDER BY si.ord NULLS LAST, p.id", (int(body["series"]),)).fetchall()
-        return [r[0] for r in rows]
+        return list(dict.fromkeys(r[0] for r in rows))  # a photo in it twice (a copy) once
     if body.get("series_folder") is not None:
         from . import series as series_mod
         fids = series_mod.folder_ids(c, int(body["series_folder"]))
         if not fids:
             return []
         q = ",".join("?" * len(fids))
-        rows = c.execute("SELECT DISTINCT p.id FROM photos p WHERE " + cond + " AND (p.id IN (SELECT si.photo_id FROM "
+        rows = c.execute("SELECT DISTINCT p.id FROM photos p WHERE " + cond + " AND (p.id IN (SELECT si.photo_id %% 1000000000 FROM "
                          "series_items si JOIN series s ON s.id=si.series_id WHERE s.folder_id IN (%s)) OR p.id IN "
-                         "(SELECT photo_id FROM folder_items WHERE folder_id IN (%s))) ORDER BY p.id" % (q, q), fids + fids).fetchall()
+                         "(SELECT photo_id %% 1000000000 FROM folder_items WHERE folder_id IN (%s))) ORDER BY p.id" % (q, q), fids + fids).fetchall()
         return [r[0] for r in rows]
     if isinstance(body.get("folder"), str):
         f = body["folder"].strip("/")
@@ -2140,6 +2169,7 @@ def library_remove(request: Request, body: Dict[str, Any] = Body(...)):
             for t in ("photo_labels", "photo_tags", "series_items", "folder_items", "sent"):
                 c.execute("DELETE FROM %s WHERE photo_id=?" % t, (pid,))
             c.execute("DELETE FROM photos WHERE id=?", (pid,))
+        db.drop_orphan_copies(c)
         c.commit()
     return {"removed": len(ids)}
 
