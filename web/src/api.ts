@@ -322,6 +322,9 @@ export const api = {
   seriesOrder: (folder_id: number | null, ids: number[]) => call<{ ok: boolean }>('POST', '/api/series/order', { folder_id, ids }),
   tboard: (t: Target) => call<BoardData>('GET', `${tbase(t)}/board`),
   tboardSave: (t: Target, body: { items: { id: number; x: number; y: number }[]; frames?: Frame[]; remove?: number[]; restore?: boolean }) => call<BoardData>('PUT', `${tbase(t)}/board`, body),
+  /** paste a frame copied or cut on a board (with its frames and photos); cx/cy: where its centre goes */
+  boardPaste: (body: { from: Target; frame: number; to: Target; cut: boolean; cx?: number; cy?: number }) =>
+    call<{ ok: boolean; moved: boolean; below: boolean; n: number; label: string; warnings?: string[] }>('POST', '/api/board/paste', body),
   tshapesSave: (t: Target, shapes: BoardShape[]) => call<{ ok: boolean }>('PUT', `${tbase(t)}/shapes`, { shapes }),
   tmatch: (t: Target, filters: Filters, sort?: SortLevel[]) => call<MatchResult>('POST', `${tbase(t)}/match`, { filters, sort }),
   taddMatching: (t: Target, filters: Filters, target: AddTarget, sort?: SortLevel[]) => call<{ added: number }>('POST', `${tbase(t)}/add-matching`, { filters, target, sort }),

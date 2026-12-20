@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api, BoardArrow, BoardData, BoardEnd, BoardNote, BoardShape, Frame, GroupInfo, LaneInfo, Photo, Target, thumbUrl } from '../api'
 import { useStore } from '../store'
 import { keyOf, num2 } from '../seriesnav'
-import { bumpSeries, takePendingFrame, takePendingUndo, useSeriesRev } from '../seriesops'
+import { bumpSeries, seriesRev, takePendingFrame, takePendingUndo, useSeriesRev } from '../seriesops'
+import { isCutFrame, pasteText, setClip, useBoardClip } from '../boardclip'
 import { useAsk } from './Ask'
 import { FolderIcon, LinkIcon } from './SeriesTree'
 import { actionFor, comboOf, keysOf, typingIn, useShortcutsVersion } from '../shortcuts'
@@ -32,6 +33,7 @@ const TOOL_ICONS = {
   frame: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M7 3v18M17 3v18M3 7h18M3 17h18" /></svg>,
   fit: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /><rect x="8.5" y="8.5" width="7" height="7" rx="1" /></svg>,
   frames: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1" /><rect x="13" y="4" width="8" height="7" rx="1" /><rect x="3" y="13" width="8" height="7" rx="1" /><path d="M15 16.5h5M17.5 14v5" /></svg>,
+  paste: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4V3h6v1" /><rect x="8.5" y="9" width="7" height="6" rx=".5" strokeDasharray="2 1.6" /></svg>,
   undo: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 010 11H11" /></svg>,
   redo: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 14l5-5-5-5" /><path d="M20 9H9.5a5.5 5.5 0 000 11H13" /></svg>,
 }
@@ -801,6 +803,8 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
         if (k >= 0) { e.preventDefault(); s.setFullscreen({ list, index: k }) }
       }
       else if (a === 'redo') { e.preventDefault(); redo() }
+      else if ((a === 'copyFrame' || a === 'cutFrame') && selFrames.length === 1 && !nSh && !selPhotosHere.length) { e.preventDefault(); copyFrame(selFrames[0], a === 'cutFrame') }
+      else if (a === 'pasteFrame' && clip) { e.preventDefault(); pasteFrame() }
       else if (a === 'hide') { e.preventDefault(); toggleHidden() }
       else if (a === 'boardDelete') {
         if (!selShapes.length && !selFrames.length && !s.sel.some(id => byPhoto.has(id))) return
@@ -985,6 +989,45 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
     const nf = frames.map((x, i) => (i === fi ? { ...x, label: v.trim() } : x)); setFrames(nf); save(items, nf, true)
   }
   const deleteFrame = (fi: number) => deleteFrames([fi])
+  // copy / cut a frame with everything in it, to paste on another board (cut: also elsewhere on this one)
+  const clip = useBoardClip()
+  const [pasting, setPasting] = useState(false)
+  const copyFrame = (fi: number, cut: boolean) => {
+    const f = frames[fi]
+    if (!f) return
+    if (f.id == null) { s.toast('One moment: the frame is still being saved'); return }
+    const n = shown.filter(it => centerIn(itemRect(it), f)).length
+    setClip({ from: { kind: target.kind, id: target.id }, frame: f.id, label: f.label || 'Frame', board: name, n, cut })
+    s.toast(`${cut ? 'Cut' : 'Copied'} “${f.label || 'Frame'}” with its ${n} photo${n === 1 ? '' : 's'}: open a board and press ${s.isMobile ? 'the paste button' : keysOf('pasteFrame')[0] || 'Paste'}${cut ? ' (it leaves this board then)' : ''}`)
+  }
+  const pasteFrame = async () => {
+    const c = clip
+    if (!c || sid == null || pasting) return
+    if (!c.cut && c.from.kind === target.kind && c.from.id === target.id) { s.toast('A photo can be on a board only once: paste the copy on another board (or cut it to move it here)'); return }
+    const w = wrap.current
+    const cx = w ? (w.scrollLeft + w.clientWidth / 2) / zoom + ox : undefined, cy = w ? (w.scrollTop + w.clientHeight / 2) / zoom + oy : undefined
+    setPasting(true)
+    try {
+      window.clearTimeout(saveTimer.current)
+      const r = await api.boardPaste({ from: c.from, frame: c.frame, to: { kind: target.kind, id: target.id }, cut: c.cut, cx: cx && Math.round(cx), cy: cy && Math.round(cy) })
+      if (c.cut) setClip(null)  // it is not where it was any more
+      // a paste reaches beyond this board (the series, the board it was cut from): undo here can't take it back
+      bumpSeries(); seenRev.current = seriesRev()
+      const had = new Set(frames.map(f => f.id))
+      const got = await load()
+      // show where it landed: the frame it made here (the outermost new one), or the one that moved
+      const fr = got ? (r.moved ? got.frames.filter(f => f.id === c.frame) : got.frames.filter(f => !had.has(f.id))) : []
+      const top = fr.sort((a, b) => b.w * b.h - a.w * a.h)[0]
+      if (top) window.setTimeout(() => showRect(top), 50)
+      undoStack.current = []; redoStack.current = []; setHist(h => h + 1)
+      setSelFrames([]); s.setSel([])
+      s.reloadSeries(); s.reloadTags()
+      s.toast(r.warnings?.[0] || pasteText(r, c.cut, c.board ? `“${c.board}”` : 'its board'))
+    } catch (e: any) {
+      s.toast(e.message)
+      if (/no longer on its board|not found/.test(e.message)) setClip(null)
+    } finally { setPasting(false) }
+  }
   const selPhotosHere = s.sel.filter(id => byPhoto.has(id))
   const photoDouble = (id: number) => {
     const g = gesture('board.photo.double', s.isMobile)
@@ -1079,7 +1122,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                   onDoubleClick={e => { if (tool === 'select' && (e.target as HTMLElement).dataset?.bg) emptyDouble(toBoard(e), false) }}>
                   <div ref={inner} data-bg="1" style={{ transform: `scale(${zoom}) translate(${-ox}px, ${-oy}px)`, transformOrigin: '0 0', width: W, height: H, position: 'absolute', left: 0, top: 0, '--bz': (1 / zoom).toFixed(3) } as React.CSSProperties}>
                     {frameOrder.map(i => { const f = frames[i]; const grp = isFolder && (f.sub_id != null || f.group) ? groups.get(f.sub_id ?? -1) ?? null : undefined; return (
-                      <div key={f.id ?? 'n' + i} data-bg="1" data-sub={f.sub_id ?? undefined} className={'frame' + (grp !== undefined ? ' group' + (linked ? '' : ' loose') : '') + (f.maybe ? ' maybe' : '') + (moving?.frames.has(i) ? ' moving' : '') + (selFrames.includes(i) ? ' fsel' : '')}
+                      <div key={f.id ?? 'n' + i} data-bg="1" data-sub={f.sub_id ?? undefined} className={'frame' + (grp !== undefined ? ' group' + (linked ? '' : ' loose') : '') + (f.maybe ? ' maybe' : '') + (moving?.frames.has(i) ? ' moving' : '') + (selFrames.includes(i) ? ' fsel' : '') + (isCutFrame(clip, target, f.id) ? ' fcut' : '')}
                         style={{ left: f.x, top: f.y, width: f.w, height: f.h, ...frameLook(f) }}
                         onPointerDown={e => {
                           // the picked frame moves from anywhere on its empty inside too (phone and desktop): its name bar can be off screen or under the bar
@@ -1199,6 +1242,15 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                     </div>
                   )}
                 </div>
+                {clip && (() => {
+                  const here = clip.from.kind === target.kind && clip.from.id === target.id
+                  const title = `Paste “${clip.label}” (${clip.n} photo${clip.n === 1 ? '' : 's'}, ${clip.cut ? 'cut' : 'copied'}${here ? ' on this board' : clip.board ? ` from “${clip.board}”` : ''}) in the middle of the view (${keysOf('pasteFrame').join(', ') || 'no key'})`
+                  return <>
+                    <span className="sep" />
+                    <button className="bpaste" disabled={pasting || (here && !clip.cut)} title={here && !clip.cut ? 'Copied on this board: paste it on another board (a photo can be on a board only once)' : title} aria-label={title} onClick={pasteFrame}>{TOOL_ICONS.paste}</button>
+                    <button className="bpaste-x" title="Empty the clipboard" aria-label="Empty the clipboard" onClick={() => setClip(null)}>×</button>
+                  </>
+                })()}
                 {!s.isMobile && <>
                   <span className="sep" />
                   <button disabled={!undoStack.current.length} title={`Undo (${keysOf('undo').join(', ') || 'no key'})`} aria-label="Undo" onClick={undo}>{TOOL_ICONS.undo}</button>
@@ -1212,6 +1264,8 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                   {/* the actions first (the bar scrolls sideways on the phone), the look after */}
                   <button className="btn" onClick={() => deleteFrames(selFrames)} title={keysOf('boardDelete').join(', ')}>Delete {isFolder && linked ? 'series' : 'frame' + (selFrames.length > 1 ? 's' : '')}</button>
                   {selFrames.length === 1 && <button className="btn" onClick={() => setEditFrame(selFrames[0])}>Rename</button>}
+                  {selFrames.length === 1 && <button className="btn" onClick={() => copyFrame(selFrames[0], false)} title={`Copy the frame with its photos, to paste on another board (${keysOf('copyFrame').join(', ') || 'no key'})`}>Copy</button>}
+                  {selFrames.length === 1 && <button className="btn" onClick={() => copyFrame(selFrames[0], true)} title={`Cut the frame with its photos: paste it on another board, or elsewhere on this one (${keysOf('cutFrame').join(', ') || 'no key'})`}>Cut</button>}
                   <button className="btn" onClick={() => fitFrames(selFrames)} title="Resize the frame round its photos, notes and frames">Fit to photos</button>
                   <button className="btn" onClick={() => { const r = frames[selFrames[0]]; if (r) showRect(r) }}>Go to</button>
                   {FRAME_COLORS.map(([c, n]) => (
