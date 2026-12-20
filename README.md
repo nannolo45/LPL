@@ -60,7 +60,7 @@ The image is public, so the NAS downloads it without any GitHub login or token.
 
 The first scan indexes everything and makes previews; with 20,000 photos expect roughly 20–60 minutes on a DXP model. You can browse while it works.
 
-**Updating later**: Docker → Project → `lightphotolibrary` → pull the latest image / rebuild (or over SSH: `sudo docker compose pull && sudo docker compose up -d` in the project folder).
+**Updating later**: from LPL itself, Settings, at the bottom: **Update now** (it downloads the new version, with a progress bar and Stop, restarts LPL with it and puts the old one back if the new one doesn't start). This needs the Docker socket line and `group_add` in `docker-compose.yml`, once; Settings says what to add if they're missing (docs/self-update.md). Without them: Docker → Project → `lightphotolibrary` → pull the latest image / rebuild (or over SSH: `sudo docker compose pull && sudo docker compose up -d` in the project folder).
 
 (Other NAS brands work the same way with any Docker Compose UI. Prefer building on the NAS? Copy the whole repo there and replace `image:` with `build: .`.)
 

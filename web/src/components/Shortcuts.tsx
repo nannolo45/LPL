@@ -11,6 +11,7 @@ import { NasSettings } from './NasSettings'
 import { AutotagSettingsPanel } from './Autotag'
 import { versionLine, WEB_BUILD } from '../version'
 import { GesturesSettings } from './GesturesSettings'
+import { UpdateRow } from './UpdateRow'
 
 const pretty = (k: string) => k.replace('ArrowRight', '→').replace('ArrowLeft', '←').replace('ArrowUp', '↑').replace('ArrowDown', '↓')
 
@@ -91,6 +92,7 @@ export function SettingsDialog({ onClose, section = 'board' }: { onClose: () => 
           </div>
         </div>
         <VersionLine />
+        <UpdateRow />
       </div>
     </>
   )

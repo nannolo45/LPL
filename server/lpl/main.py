@@ -60,6 +60,8 @@ def create_app():
         nasworker.start_background()
         from . import autorender  # new edits rendered on a chosen device whenever it is online
         autorender.start_background()
+        from . import selfupdate  # checks for a newer image every 6 h; reports the last update (docs/self-update.md)
+        selfupdate.start_background()
     if config.multi_root:  # darktable on this PC edits the photos in place
         from . import localedit
         localedit.start_background()

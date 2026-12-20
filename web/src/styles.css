@@ -593,6 +593,9 @@ body.sv-full .tabbar, body.sv-full .topbar, body.sv-full .main > .right, body.sv
 .strip.phone .sth .cap { display: none; }
 .strip.phone .sth .num { font-size: 11px; }
 .strip.phone .strip-new { margin: 10px 14px 0; min-height: 44px; font-size: 14px; text-align: center; }
+/* update LPL from the app (UpdateRow, docs/self-update.md): under the version line in Settings */
+.update-row { padding: 4px 4px 2px; } .update-row .row { align-items: center; }
+.update-how { margin-top: 6px; line-height: 1.5; user-select: text; } .update-how pre, .update-row details pre { margin: 6px 0; padding: 6px 8px; background: var(--line2); border-radius: 6px; white-space: pre-wrap; overflow-x: auto; user-select: text; }
 .strip.phone .strip-hint { position: sticky; bottom: 0; z-index: 4; margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: #1b1b1e; border-top: 1px solid var(--line); font-size: 12px; line-height: 1.35; color: var(--soft); }
 .strip.phone .strip-hint svg { flex: 0 0 auto; color: var(--accent); }
 .strip.phone .strip-new { margin-bottom: 12px; }
