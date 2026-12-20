@@ -2508,6 +2508,175 @@ def folder_link_restore(fid: int, body: Dict[str, Any] = Body(...)):
     return _restore("f", fid, body)
 
 
+# ---------------------------------------------------------------- copy / cut / paste a frame
+def _board_of(c, t: Dict[str, Any]) -> tuple:
+    """A board target {kind: series|folder, id} -> (board kind 's'/'f', board id, Board). A folder means the board of
+    its top-level folder; a series inside a folder still has its own (free) board."""
+    kind, tid = t.get("kind"), int(t.get("id") or 0)
+    if kind == "folder":
+        folder_row(tid)
+        root = root_of(c, tid)
+        return "f", root, Board(c, "f", root)
+    if kind == "series":
+        if not c.execute("SELECT 1 FROM series WHERE id=?", (tid,)).fetchone():
+            raise HTTPException(404, "series not found")
+        return "s", tid, Board(c, "s", tid)
+    raise HTTPException(400, "kind must be series or folder")
+
+
+def _target(kind: str, bid: int) -> Dict[str, Any]:
+    return {"kind": "series" if kind == "s" else "folder", "id": bid}
+
+
+def frame_block(b: Board, f: dict) -> tuple:
+    """A frame with everything in it: the frames inside it (any depth), the photos whose centre lies in it."""
+    inner = [g for g in b.frames if g is not f and contains(f, g)]
+    pids = [pid for pid, it in b.items.items() if inside(it, f)]
+    return [f] + inner, pids
+
+
+def _free_spot(b: Board, rect: dict, skip_pids: set, skip_frames: set) -> bool:
+    """Nothing on the board (other than what is being pasted) meets this rectangle."""
+    pad = 20
+    r = {"x": rect["x"] - pad, "y": rect["y"] - pad, "w": rect["w"] + 2 * pad, "h": rect["h"] + 2 * pad}
+    boxes = [g for g in b.frames if g["id"] not in skip_frames] + \
+        [{"x": it["x"], "y": it["y"], "w": it["tw"], "h": it["th"]} for pid, it in b.items.items() if pid not in skip_pids]
+    return not any(_overlap(r, x) for x in boxes)
+
+
+def _pins(c, kind: str, bid: int, pids: List[int]) -> Dict[int, Any]:
+    """The version each entry pins (series_items / folder_items.version), to carry it to the copy."""
+    if not pids:
+        return {}
+    t, k = ("series_items", "series_id") if kind == "s" else ("folder_items", "folder_id")
+    try:
+        rows = c.execute("SELECT photo_id, version FROM %s WHERE %s=? AND photo_id IN (%s)" % (t, k, ",".join(str(int(p)) for p in pids)), (bid,)).fetchall()
+    except Exception:  # an old library without versions
+        return {}
+    return {r["photo_id"]: r["version"] for r in rows if r["version"] is not None}
+
+
+@router.post("/api/board/paste")
+def board_paste(body: Dict[str, Any] = Body(...)):
+    """Paste a frame copied or cut on a board: the frame, the frames inside it and its photos, laid out the same way.
+
+    body: from {kind, id} (the board it was copied on), frame (its id there), to {kind, id}, cx/cy (where its centre
+    should go on the target board; when that spot is taken it goes below everything), cut (true: it leaves the board
+    it came from). On the target the usual board rules apply: on a linked folder board each new frame becomes a
+    series (a frame holding frames a subfolder), and a photo that is already on that board moves into the copy (a
+    photo is on a board once). Copying onto the board it came from is refused for that reason; cutting there moves it."""
+    cut = bool(body.get("cut"))
+    with db.write_lock:
+        c = db.conn()
+        sk, sid, sb = _board_of(c, body.get("from") or {})
+        dk, did, db_ = _board_of(c, body.get("to") or {})
+        fid = int(body.get("frame") or 0)
+        f = next((x for x in sb.frames if x["id"] == fid), None)
+        if f is None:
+            raise HTTPException(404, "that frame is no longer on its board")
+        blk, pids = frame_block(sb, f)
+        same = (sk, sid) == (dk, did)
+        if same and not cut:
+            raise HTTPException(409, "a photo can be on a board only once: paste the copy on another board, or cut and paste to move the frame")
+        cx = body.get("cx")
+        cy = body.get("cy")
+        x = float(cx) - f["w"] / 2 if cx is not None else f["x"]
+        y = float(cy) - f["h"] / 2 if cy is not None else f["y"]
+        x, y = round(x / 20) * 20, round(y / 20) * 20
+        skip_f = {g["id"] for g in blk} if same else set()
+        below = False
+        if not _free_spot(db_, {"x": x, "y": y, "w": f["w"], "h": f["h"]}, set(pids), skip_f):
+            others = [g["y"] + g["h"] for g in db_.frames if g["id"] not in skip_f] + \
+                [it["y"] + it["th"] for p, it in db_.items.items() if p not in pids]
+            left = [g["x"] for g in db_.frames if g["id"] not in skip_f] + [it["x"] for p, it in db_.items.items() if p not in pids]
+            x, y = (min(left) if left else 40), (max(others) + 80 if others else 40)
+            below = True
+        dx, dy = x - f["x"], y - f["y"]
+        places = [{"id": p, "x": round(sb.items[p]["x"] + dx), "y": round(sb.items[p]["y"] + dy)} for p in pids]
+        pins = _pins(c, sk, sid, pids) if not same else {}
+        if sk == "f" and not same:  # a folder board: a series' pin wins over the board entry's (as the board shows it)
+            mem, _ = members(c, sid)
+            for p in pids:
+                if mem.get(p):
+                    v = c.execute("SELECT version FROM series_items WHERE series_id=? AND photo_id=?", (mem[p], p)).fetchone()
+                    if v and v["version"] is not None:
+                        pins[p] = v["version"]
+        src_sers = {g["series_id"] for g in blk if sk == "f" and g.get("series_id")}
+        src_subs = sorted([g for g in blk if sk == "f" and g.get("sub_id")], key=lambda g: g["w"] * g["h"])
+        moved = [dict(g, x=g["x"] + dx, y=g["y"] + dy) for g in blk]
+        dst_frames = [dict(g) for g in db_.frames]
+        blk_ids = {g["id"] for g in blk}
+        label = f["label"]
+
+    if same:  # cut and paste on its own board: a move of the frame and all that is in it
+        frs = [next((m for m in moved if m["id"] == g["id"]), g) for g in dst_frames]
+        if dk == "f":
+            out = folder_board_save(did, {"items": places, "frames": frs})
+        else:
+            api.series_save(did, {"items": places, "frames": frs})
+            out = api.series_board(did)
+        return {"ok": True, "moved": True, "below": below, "n": len(pids), "label": label, "board": out}
+
+    new_frames = [{"label": g["label"], "x": g["x"], "y": g["y"], "w": g["w"], "h": g["h"], "maybe": g.get("maybe") or 0,
+                   "color": g.get("color") or "", "border": g.get("border") or ""} for g in moved]
+    warnings: List[str] = []
+    made: list = []
+    if dk == "s":
+        if pids:
+            api.series_add(did, {"ids": pids})
+        cur = [dict(r) for r in db.conn().execute("SELECT %s FROM series_frames WHERE series_id=? ORDER BY id" % FRAME_COLS, (did,)).fetchall()]
+        api.series_save(did, {"items": places, "frames": cur + new_frames})
+    else:
+        cur = [dict(r) for r in db.conn().execute("SELECT %s,series_id,sub_id FROM folder_frames WHERE folder_id=? ORDER BY id" % FRAME_COLS, (did,)).fetchall()]
+        r = folder_board_save(did, {"items": places, "frames": cur + new_frames})
+        warnings += r.get("warnings") or []
+        had = {g["id"] for g in cur}
+        made = list(zip([g for g in r.get("frames") or [] if g["id"] not in had], [g["label"] for g in new_frames]))
+    if pins:
+        with db.write_lock:
+            c = db.conn()
+            if dk == "s":
+                for p, v in pins.items():
+                    c.execute("UPDATE series_items SET version=? WHERE series_id=? AND photo_id=?", (v, did, p))
+            else:
+                for p, v in pins.items():
+                    c.execute("UPDATE folder_items SET version=? WHERE folder_id=? AND photo_id=?", (v, did, p))
+            c.commit()
+
+    if cut:  # it leaves the board it came from (the photos stay in the library)
+        if sk == "s":
+            if pids:
+                api.series_remove(sid, {"ids": pids})
+            left = [dict(r) for r in db.conn().execute("SELECT %s FROM series_frames WHERE series_id=? ORDER BY id" % FRAME_COLS, (sid,)).fetchall()]
+            api.series_save(sid, {"frames": [g for g in left if g["id"] not in blk_ids]})
+        else:
+            c = db.conn()
+            for s_id in src_sers:  # a linked folder: the frame was a series, which goes (as deleting its frame does)
+                if c.execute("SELECT 1 FROM series WHERE id=?", (s_id,)).fetchone():
+                    api.series_delete(s_id)
+            for g in src_subs:  # ... and a group frame a subfolder, which is dissolved (it is empty by now)
+                if c.execute("SELECT 1 FROM series_folders WHERE id=?", (g["sub_id"],)).fetchone():
+                    folder_delete(g["sub_id"])
+            if c.execute("SELECT 1 FROM series_folders WHERE id=?", (sid,)).fetchone():
+                # what is left of it on the board; not a photo that pasting put into one of this folder's series
+                # (pasted on the own board of a series in this folder, which takes it out of its other series)
+                mem, _ = members(c, sid)
+                still = [p for p in pids if mem.get(p) is None and c.execute("SELECT 1 FROM folder_items WHERE folder_id=? AND photo_id=?", (sid, p)).fetchone()]
+                left = [dict(r) for r in c.execute("SELECT %s,series_id,sub_id FROM folder_frames WHERE folder_id=? ORDER BY id" % FRAME_COLS, (sid,)).fetchall()]
+                folder_board_save(sid, {"remove": still, "frames": [g for g in left if g["id"] not in blk_ids]})
+        for g, want in made:  # the series / subfolder the cut frame was had its name while the copy was made: it gets it back
+            if clean_name(want) and g.get("label") != clean_name(want):
+                try:
+                    if g.get("series_id"):
+                        patch_series(g["series_id"], {"name": want})
+                    elif g.get("sub_id"):
+                        folder_rename(g["sub_id"], {"name": want})
+                except HTTPException:
+                    pass
+    out = folder_board(did) if dk == "f" else api.series_board(did)
+    return {"ok": True, "moved": False, "below": below, "n": len(pids), "label": label, "warnings": warnings, "board": out}
+
+
 # ---------------------------------------------------------------- undo in the strip
 # Before each strip edit (reorder, a move to another lane, taking photos out, a lane moved) the browser asks for a
 # snapshot of what the strip can change, with the same snapshots as the undo of "Take the order from the board"; Undo

@@ -1323,3 +1323,7 @@ body.phone-ui {
 .notice.error { border-left-color: #e5484d; }
 /* the phone's series card: a small download button after "Open board" and "See in Library" (19 Dec 2026) */
 .card .mcard-dl { flex: none; min-width: 48px; padding: 0 12px; display: inline-flex; align-items: center; justify-content: center; }
+/* board clipboard: the paste button stands out while a frame waits; a cut frame waits faded until it is pasted */
+.btools button.bpaste:not(:disabled) { color: var(--accent); }
+.btools button.bpaste-x { height: 18px; font-size: 14px; color: var(--muted); }
+.frame.fcut { opacity: .45; border-style: dashed !important; }
