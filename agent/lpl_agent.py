@@ -38,7 +38,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from queue import Empty, Queue
 
-VERSION = "0.3.3"  # 0.3.3 (19 Dec 2026): a crash in a console window is shown and held, and logged; 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
+VERSION = "0.3.4"  # 0.3.4 (21 Dec 2026): darktable updated in place (5.8) is seen without restarting the agent; 0.3.3 (19 Dec 2026): a crash in a console window is shown and held, and logged; 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
 # What this agent can do beyond the first protocol, announced in every heartbeat (docs/devices-stop-estimate.md):
 # batch = reports how far each edit job is; cancel = stops a job or leaves out photos when the heartbeat answer
 # says so; open = honours "open": false in an edit job (copy the photos, do not open darktable);
@@ -399,11 +399,16 @@ class MissingModule(RuntimeError):
 
 
 def darktable_version(cfg: dict):
-    """darktable-cli --version, first line (cached per command)."""
+    """darktable-cli --version, first line (cached per command and per the program file's size and time, so updating
+    darktable in place, as with 5.8 into the same folder, is seen without restarting the agent)."""
     cmd = darktable_cli_cmd(cfg)
     if not cmd:
         return None
-    key = tuple(cmd)
+    try:
+        st = Path(cmd[0]).stat() if Path(cmd[0]).is_file() else None
+    except OSError:
+        st = None
+    key = tuple(cmd) + ((st.st_size, st.st_mtime_ns) if st else ())
     if key not in _DT_VERSION:
         try:
             r = subprocess.run(cmd + ["--version"], capture_output=True, text=True, timeout=60,
