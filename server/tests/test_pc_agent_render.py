@@ -512,3 +512,20 @@ def test_full_size_download_rendered_on_a_pc(clean, base_url, agent_mod, fake_dt
         db.conn().execute("DELETE FROM nas_results")
         db.conn().commit()
     assert clean.post("/api/download/full", json={"ids": [3], "device": "nope"}).status_code == 409
+
+
+def test_darktable_version_seen_after_update_in_place(agent_mod, tmp_path, monkeypatch):
+    """21 Dec 2026, Tom moved to darktable 5.8: an installer that writes into the same folder keeps the command the
+    same, so the version is cached by the program file too and the new one is read without restarting the agent."""
+    cli = tmp_path / "darktable-cli"
+    def write(v):
+        cli.write_text("#!/bin/sh\necho 'this is darktable-cli %s'\n" % v)
+        cli.chmod(0o755)
+    write("5.7.0+2306~g04477d32")
+    monkeypatch.setattr(agent_mod, "darktable_cli_cmd", lambda cfg: [str(cli)])
+    agent_mod._DT_VERSION.clear()
+    assert agent_mod.darktable_version({}) == "this is darktable-cli 5.7.0+2306~g04477d32"
+    assert agent_mod.darktable_version({}) == "this is darktable-cli 5.7.0+2306~g04477d32"  # cached
+    write("5.8.0")
+    os.utime(cli, ns=(time.time_ns() + 5_000_000_000,) * 2)
+    assert agent_mod.darktable_version({}) == "this is darktable-cli 5.8.0"
