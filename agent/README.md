@@ -5,6 +5,8 @@ Runs on the PC where darktable is installed. It receives "Edit in darktable" fro
 - **Windows**: double-click `install-windows.cmd` (runs `install-windows.ps1` past the script policy; on an error the window stays open and `%LOCALAPPDATA%\LightPhotoLibrary\install.log` keeps the messages). Needs Python 3 (or build `lpl-agent.exe` first with `build-windows-exe.ps1`).
 - **Linux**: `./install-linux.sh` (systemd user service).
 
+From 0.4.0 on it updates itself and the darktable script (`docs/agent-self-update.md`); `"auto_update": false` in `agent.json` switches that off.
+
 Files it uses:
 
 | | Windows | Linux |

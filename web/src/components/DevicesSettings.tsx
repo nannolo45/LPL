@@ -159,6 +159,12 @@ function DeviceDetails({ a, now }: { a: Agent; now: number }) {
       {open && (
         <div className="col small" style={{ gap: 6, paddingLeft: 4 }}>
           <span className="soft">System: {a.os || 'unknown'}{a.state?.version ? ` · version ${a.state.version}` : ''}</span>
+          {a.state?.update && (
+            <span className="soft">{a.state.update.waiting ? `Version ${a.state.update.waiting} is downloaded and goes in as soon as the agent has nothing under way.`
+              : a.state.update.error ? `Last update did not work: ${a.state.update.error}`
+              : a.state.update.on ? 'Updates itself and the darktable script.'
+              : 'Does not update itself (switched off, or not run from where the installer puts it).'}</span>
+          )}
           <span className="soft">{(a.caps || []).includes('batch')
             ? `Reports how far a batch is${(a.caps || []).includes('cancel') ? ' and can stop one that is under way' : ''}.`
             : 'Does not report batches yet: no overall figure or Stop for a copy that is under way (photos it has not taken yet can still be taken back).'}</span>
