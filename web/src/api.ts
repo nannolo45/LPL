@@ -185,7 +185,7 @@ export interface RenderProgress {
 export interface RenderJob { id: number; kind?: string; status: string; agent_id: string; agent_name: string; online: boolean; total: number; created: number; ended: number | null; progress: RenderProgress | null }
 /** What a render request covers: these photos, every out-of-date one, or a series / series folder / library folder. */
 export type RenderScope = { ids?: number[]; stale?: boolean; series?: number; series_folder?: number; folder?: string; all?: boolean }
-export interface Agent { id: string; name: string; os: string; last_seen: number; online: boolean; state: { working_set?: WorkItem[]; render?: RenderProgress | null; render_unavailable?: string; darktable_running?: boolean; bridge_alive?: boolean; bridge_status?: string; version?: string; message?: string; local_url?: string; local_error?: string }
+export interface Agent { id: string; name: string; os: string; last_seen: number; online: boolean; state: { working_set?: WorkItem[]; render?: RenderProgress | null; render_unavailable?: string; darktable_running?: boolean; bridge_alive?: boolean; bridge_status?: string; version?: string; update?: { on: boolean; checked: number | null; error: string | null; waiting: string | null }; message?: string; local_url?: string; local_error?: string }
   /** what the device says it can do (batch, cancel, open); what is being sent to it; a batch that was stopped; folded on the Devices page (null: never chosen) */
   caps?: string[]; transfer?: import('./transfer').Transfer | null; stopped?: import('./transfer').StoppedRun | null; folded?: boolean | null; folded_phone?: boolean | null
   /** photos it could not copy, until Retry or "Clear from queue" (server/lpl/transfers.py failed_items) */

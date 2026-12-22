@@ -22,6 +22,8 @@
                            job, done, failed, total, ended (0/1), stopped (0/1), current photo (tab separated).
                            Shown here as a darktable background job with a progress bar; its Cancel writes
     <bridge>/render-stop.txt  (the job number), which the agent reads before each batch.
+    Its own updates: the agent puts a newer lpl_bridge.lua over this one; the running script notices and swaps itself
+    for it, without restarting darktable (see "swapping itself" near the end; docs/agent-self-update.md).
     <bridge> = %LOCALAPPDATA%\LightPhotoLibrary\bridge  (Windows)
                ~/.local/share/lightphotolibrary/bridge  (Linux)
 ]]
@@ -29,6 +31,28 @@
 local dt = require "darktable"
 
 local MODULE = "lpl_bridge"
+
+-- What outlives a swap to a newer version of this script. darktable's event table must not be changed while darktable
+-- goes through it, so each event is registered once, with a handler that calls whatever HOST.handlers holds now.
+local HOST = rawget(_G, "lpl_bridge_host")
+if not HOST then
+  HOST = { handlers = {}, registered = {} }
+  rawset(_G, "lpl_bridge_host", HOST)
+end
+
+local function on_event(id, event, fn)
+  HOST.handlers[id] = fn
+  if HOST.registered[id] then return end
+  dt.register_event(id, event, function(...)
+    local h = HOST.handlers[id]
+    if not h then return end
+    HOST.depth = (HOST.depth or 0) + 1  -- no swap while darktable is inside one of our handlers
+    local res = table.pack(pcall(h, ...))
+    HOST.depth = HOST.depth - 1
+    if not res[1] then dt.print_error("[lpl] " .. tostring(res[2])) end
+  end)
+  HOST.registered[id] = event
+end
 local stopping = false
 local sep = package.config:sub(1, 1)
 
@@ -344,16 +368,17 @@ status("loaded in darktable " .. tostring(dt.configuration.version) .. ", Lua AP
 write_file(ALIVE, tostring(os.time()))
 
 -- leaving an image in darkroom (switching image or view) = finished editing it for now
-local current = nil
+local current = HOST.current  -- after a swap: the photo that was open in the darkroom
+HOST.current = nil
 local ok_ev, err_ev = pcall(function()
-  dt.register_event(MODULE .. "_loaded", "darkroom-image-loaded", function(event, ...)
+  on_event(MODULE .. "_loaded", "darkroom-image-loaded", function(event, ...)
     local args = { ... }
     local img = args[#args]
     if current and img and current ~= img then export_done(current) end
     current = img
     tick(true)
   end)
-  dt.register_event(MODULE .. "_view", "view-changed", function(event, old_view, new_view)
+  on_event(MODULE .. "_view", "view-changed", function(event, old_view, new_view)
     if old_view == dt.gui.views.darkroom and current then
       export_done(current)
       current = nil
@@ -368,6 +393,7 @@ if not ok_ev then status("could not register darkroom events: " .. tostring(err_
 -- any activity in darktable starts a new one (see rearm below); an older chain stops when a newer one exists.
 local rounds = 0
 local chain = 0
+local swap_if_newer  -- defined below
 local last_round = 0
 local function round(my_chain)
   if dt.control.ending or stopping or my_chain ~= chain then return end
@@ -376,6 +402,8 @@ local function round(my_chain)
   if rounds <= 2 then status("background loop running (round " .. rounds .. ")") end
   local ok, err = pcall(function()
     tick_bg()
+    swap_if_newer()
+    if stopping then return end  -- the new version has its own loop
     dt.control.sleep(1000)
   end)
   if not ok then status("background loop error: " .. tostring(err)) end
@@ -403,11 +431,59 @@ rearm = function()
   end
 end
 
+-- swapping itself for a newer version: the agent (or its installer) has put another lpl_bridge.lua over this one.
+-- The new text must be the same at two looks (not half written) and must compile. If it fails while starting, this
+-- version goes on, and that text is not tried again.
+local SELF = debug.getinfo(1, "S").source:match("^@(.+)$")
+local function read_self()
+  local f = SELF and io.open(SELF, "rb")
+  if not f then return nil end
+  local text = f:read("*a")
+  f:close()
+  return text
+end
+local loaded_text = HOST.loading or read_self()
+HOST.loading = nil
+local seen_text, bad_text = nil, nil
+local last_look = os.time()
+
+swap_if_newer = function()
+  local now = os.time()
+  if now - last_look < 3 or not loaded_text then return end
+  last_look = now
+  local text = read_self()
+  if not text or text == "" or text == loaded_text or text == bad_text then seen_text = nil return end
+  if text ~= seen_text then seen_text = text return end
+  if busy or #pending > 0 or render_job or (HOST.depth or 0) > 0 then return end  -- something under way: next time
+  local chunk, err = load(text, "@" .. SELF)
+  if not chunk then
+    bad_text = text
+    status("new version of the bridge not used, it does not compile: " .. tostring(err))
+    return
+  end
+  local old_handlers, old_poke, old_stop = {}, _G.lpl_bridge_poke, HOST.stop
+  for k, v in pairs(HOST.handlers) do old_handlers[k] = v end
+  stopping = true
+  HOST.handlers, HOST.current, HOST.loading = {}, current, text
+  local ok, res = pcall(chunk)
+  if ok then
+    pcall(dt.print, "LPL: the darktable script was updated")
+    return
+  end
+  stopping = false
+  if HOST.stop ~= old_stop then pcall(HOST.stop) end  -- whatever the new one had started
+  HOST.handlers, HOST.current, HOST.loading, HOST.stop = old_handlers, nil, nil, old_stop
+  _G.lpl_bridge_poke = old_poke
+  bad_text = text
+  status("new version of the bridge failed to start, going on with the old one: " .. tostring(res))
+end
+
+HOST.stop = function() stopping = true end
 start_loop()
 
 -- backup: also check whenever you use darktable (hover, select, change collection), in case the loop stalls
 for _, ev in ipairs({ "mouse-over-image-changed", "selection-changed", "collection-changed", "pixelpipe-processing-complete" }) do
-  pcall(dt.register_event, MODULE .. "_" .. ev, ev, function() tick(true) end)
+  pcall(on_event, MODULE .. "_" .. ev, ev, function() tick(true) end)
 end
 
 -- what darktable's script manager needs to list, start and stop this script
@@ -419,11 +495,10 @@ script_data.metadata = {
   help = "https://github.com/nannolo45/LPL",
 }
 script_data.destroy = function()
-  stopping = true
-  for _, ev in ipairs({ "darkroom-image-loaded", "view-changed", "mouse-over-image-changed", "selection-changed", "collection-changed", "pixelpipe-processing-complete" }) do
-    local name = (ev == "darkroom-image-loaded") and (MODULE .. "_loaded") or (ev == "view-changed") and (MODULE .. "_view") or (MODULE .. "_" .. ev)
-    pcall(dt.destroy_event, name, ev)
-  end
+  -- the script manager may hold the table of the version darktable started with: stop the one that runs now
+  if HOST.stop then HOST.stop() end
+  for id, event in pairs(HOST.registered) do pcall(dt.destroy_event, id, event) end
+  HOST.handlers, HOST.registered = {}, {}
   status("stopped by the script manager")
 end
 script_data.destroy_method = "clean"

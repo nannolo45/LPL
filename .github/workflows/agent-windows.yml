@@ -13,8 +13,24 @@ on:
 permissions:
   contents: write
 
+# one at a time, so an older build never replaces a newer one in the release
+concurrency:
+  group: agent-windows-${{ github.ref }}
+
 jobs:
+  # the PCs take in what this publishes by themselves (docs/agent-self-update.md), so the agent's tests come first
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update -q && sudo apt-get install -y -q lua5.4 libimage-exiftool-perl
+      - run: pip install -q -r server/requirements-dev.txt && cd server && python -m pytest -q tests/test_pc_agent*.py tests/test_bridge_lua.py tests/test_agent_update.py
+
   build:
+    needs: tests
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -87,6 +103,7 @@ jobs:
           Copy-Item exiftool "$out\exiftool" -Recurse
           Copy-Item agent\install-windows.ps1, agent\install-windows.cmd, agent\README.md "$out\"
           Compress-Archive -Path "$out\*" -DestinationPath lpl-agent-windows.zip -Force
+          python agent\make-update.py ${{ github.sha }} lpl-agent-windows.zip
 
       # Published as a release download (release files don't count against the Actions storage quota).
       # Every push to main refreshes the "Windows agent (latest build)" pre-release; version tags get their own release.
@@ -100,7 +117,19 @@ jobs:
           body: "lpl-agent-windows.zip from commit ${{ github.sha }}. Unzip, then double-click install-windows.cmd."
           prerelease: true
           make_latest: false
-          files: lpl-agent-windows.zip
+          files: |
+            lpl-agent-windows.zip
+            lpl-agent-files.zip
+
+      # last, so that it never announces files that are not there yet
+      - name: Tell the installed agents
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: agent-latest
+          prerelease: true
+          make_latest: false
+          files: agent-update.json
 
       - name: Attach to version release
         if: startsWith(github.ref, 'refs/tags/v')

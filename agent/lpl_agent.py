@@ -8,6 +8,7 @@ Only needs Python 3.9+ standard library.
   python lpl_agent.py                    run (Windows: use pythonw.exe so no console window shows)
   python lpl_agent.py --status           show configuration and the working set
   python lpl_agent.py --install-bridge   (re)install the darktable Lua bridge script
+  python lpl_agent.py --version          the version, nothing else
 
 What it does, in a loop every couple of seconds:
   1. heartbeat to the server: reports its working set; receives jobs ("edit", "sync", "release", "open")
@@ -34,11 +35,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import zipfile
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from queue import Empty, Queue
 
-VERSION = "0.3.4"  # 0.3.4 (21 Dec 2026): darktable updated in place (5.8) is seen without restarting the agent; 0.3.3 (19 Dec 2026): a crash in a console window is shown and held, and logged; 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
+VERSION = "0.4.0"  # 0.4.0 (22 Dec 2026): updates itself and the darktable script (docs/agent-self-update.md); 0.3.4 (21 Dec 2026): darktable updated in place (5.8) is seen without restarting the agent; 0.3.3 (19 Dec 2026): a crash in a console window is shown and held, and logged; 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
 # What this agent can do beyond the first protocol, announced in every heartbeat (docs/devices-stop-estimate.md):
 # batch = reports how far each edit job is; cancel = stops a job or leaves out photos when the heartbeat answer
 # says so; open = honours "open": false in an edit job (copy the photos, do not open darktable);
@@ -887,15 +889,18 @@ def bundled_bridge():
 
 def refresh_bridge(cfg: dict):
     """At start: when darktable already has the bridge installed and it differs from the one this agent brings, put
-    the new one in (darktable loads it at its next start). Nothing is installed where there was none."""
+    the new one in. A darktable that is open swaps to it by itself (bridge scripts since agent 0.4.0; an older one is
+    replaced at darktable's next start). Nothing is installed where there was none."""
     src = bundled_bridge()
     if not src:
         return None
     try:
         dest = darktable_config_dir(cfg) / "lua" / "lightphotolibrary" / "lpl_bridge.lua"
         if dest.is_file() and dest.read_bytes() != src.read_bytes():
-            shutil.copy2(src, dest)
-            log.info("darktable bridge updated in %s (restart darktable to load it)", dest.parent)
+            tmp = dest.with_suffix(".tmp")  # never half a script where darktable looks
+            shutil.copy2(src, tmp)
+            os.replace(tmp, dest)
+            log.info("darktable bridge updated in %s", dest.parent)
             return dest
     except OSError as e:
         log.warning("darktable bridge not updated: %s", e)
@@ -983,6 +988,7 @@ def start_local_library(cfg: dict) -> None:
     def serve():
         try:
             server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", log_config=None))
+            LOCAL["server"] = server
             server.run()
         except BaseException as e:  # e.g. port in use
             LOCAL.update(url="", error="local library stopped: %s" % e)
@@ -1054,6 +1060,7 @@ def start_host_library(cfg: dict) -> bool:
     def serve():
         try:
             server = uvicorn.Server(uvicorn.Config(app, host=env["HOST"], port=port, log_level="warning", log_config=None))
+            HOST["server"] = server
             server.run()
         except BaseException as e:  # e.g. port in use
             HOST.update(url="", error="library on this PC stopped: %s" % e)
@@ -1834,6 +1841,298 @@ class LutSync:
 
 
 # ------------------------------------------------------------------ working set
+# ------------------------------------------------------------------ updating itself (docs/agent-self-update.md)
+UPDATE_URL = "https://github.com/nannolo45/LPL/releases/download/agent-latest/"
+UPDATE_EVERY = 3600       # seconds between looks for a new version
+UPDATE_FIRST = 30         # the first look, this long after the start
+UPDATE_TRIES = 3          # starts a new version gets to come up before the old one is put back
+UPDATE_FILE = data_dir() / "update.json"   # what was tried, a version on trial, builds that did not work
+UPDATE_DIR = data_dir() / "update"         # new/ = downloaded, old/ = the version before
+INSTALL_DIR = data_dir() / "agent"         # where the installers put the agent
+FROZEN = bool(getattr(sys, "frozen", False))
+
+
+def version_tuple(v) -> tuple:
+    return tuple(int(x) for x in re.findall(r"\d+", str(v))[:4])
+
+
+def text_sha(data: bytes) -> str:
+    """SHA-256 of a text file, the same whether its lines end the Windows way or not."""
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def installed_agent() -> bool:
+    """Is this the copy an installer made? A checkout of the source, for example, is never overwritten."""
+    here = Path(sys.executable if FROZEN else __file__).resolve().parent
+    try:
+        return here == INSTALL_DIR.resolve()
+    except OSError:
+        return False
+
+
+def read_update() -> dict:
+    try:
+        d = json.loads(UPDATE_FILE.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_update(d: dict) -> None:
+    UPDATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = UPDATE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
+    os.replace(tmp, UPDATE_FILE)
+
+
+def update_wanted(m: dict) -> str:
+    """What the published build brings that this agent lacks: "agent" (a newer version), "files" (the same version with
+    another darktable script, or on Linux any other file), or "" (nothing)."""
+    new, mine = version_tuple(m.get("version")), version_tuple(VERSION)
+    if new != mine:
+        return "agent" if new > mine else ""
+    for name, sha in (m.get("files") or {}).items():
+        if FROZEN and not name.startswith("darktable/"):
+            continue
+        try:
+            if text_sha((INSTALL_DIR / name).read_bytes()) != sha:
+                return "files"
+        except OSError:
+            return "files"
+    return ""
+
+
+def fetch_update(url: str, dest: Path, sha: str) -> None:
+    h = hashlib.sha256()
+    with urllib.request.urlopen(url, timeout=60) as r, open(dest, "wb") as f:
+        while True:
+            b = r.read(CHUNK)
+            if not b:
+                break
+            h.update(b)
+            f.write(b)
+    if h.hexdigest() != sha:
+        raise RuntimeError("the download is not what was published (checksum); trying again later")
+
+
+def _new_env() -> dict:
+    # a PyInstaller .exe started from another one must unpack itself anew, not use the files of the one that ends
+    return dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1") if FROZEN else dict(os.environ)
+
+
+class UpdateRejected(Exception):
+    """This build is no good: not tried again (a later build is)."""
+
+
+def stage_update(m: dict, want: str) -> list:
+    """Download the build into UPDATE_DIR/new and check it. Returns the names (relative to INSTALL_DIR) to put in."""
+    new = UPDATE_DIR / "new"
+    shutil.rmtree(new, ignore_errors=True)
+    new.mkdir(parents=True, exist_ok=True)
+    exes = FROZEN and want == "agent"
+    z = m["windows_zip" if exes else "files_zip"]
+    pack = UPDATE_DIR / "download.zip"
+    try:
+        fetch_update(UPDATE_URL + urllib.parse.quote(z["name"]), pack, z["sha256"])
+        names = {n: n for n in m["files"] if not FROZEN or n.startswith("darktable/")}
+        if exes:
+            names.update({"dist/lpl-agent.exe": "lpl-agent.exe", "dist/lpl-agentw.exe": "lpl-agentw.exe"})
+        with zipfile.ZipFile(pack) as zf:
+            inside = {i.filename.replace("\\", "/"): i for i in zf.infolist()}
+            for src, name in names.items():
+                parts = name.split("/")
+                if ".." in parts or "" in parts or ":" in name or "\\" in name or src not in inside:
+                    raise UpdateRejected("unexpected file list in the update: %s" % name)
+                dest = new / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(inside[src]) as f, open(dest, "wb") as out:
+                    shutil.copyfileobj(f, out)
+                if src in m["files"] and text_sha(dest.read_bytes()) != m["files"][src]:
+                    raise UpdateRejected("%s in the update is not what was published" % name)
+    finally:
+        try:
+            pack.unlink()
+        except OSError:
+            pass
+    if want == "agent" or not FROZEN:  # does it start on this PC at all?
+        cmd = [str(new / "lpl-agent.exe")] if FROZEN else [sys.executable, str(new / "lpl_agent.py")]
+        p = subprocess.run(cmd + ["--version"], capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL,
+                           env=_new_env(), creationflags=NO_WINDOW)
+        if p.returncode != 0 or p.stdout.strip() != m["version"]:
+            raise UpdateRejected("version %s does not start here: %s" % (m["version"], (p.stderr or p.stdout).strip()[-300:]))
+    return list(names.values())
+
+
+def swap_files(names: list, src: Path, keep: Path = None) -> None:
+    """Put src/<name> over INSTALL_DIR/<name>, the old ones into keep/. A running .exe can't be overwritten on Windows,
+    but it can be renamed away; everything else is replaced in one step."""
+    for name in names:
+        cur, moved = INSTALL_DIR / name, None
+        cur.parent.mkdir(parents=True, exist_ok=True)
+        if keep and cur.is_file():
+            moved = keep / name
+            moved.parent.mkdir(parents=True, exist_ok=True)
+            if name.endswith(".exe"):
+                os.replace(cur, moved)
+            else:
+                shutil.copy2(cur, moved)
+        elif name.endswith(".exe") and cur.is_file():
+            os.replace(cur, cur.with_name(cur.name + ".bad"))
+        try:
+            os.replace(src / name, cur)
+        except OSError:
+            if moved and not cur.exists():
+                os.replace(moved, cur)
+            raise
+
+
+def install_update(m: dict, names: list) -> None:
+    """The checked files in UPDATE_DIR/new become the agent. If one can't be put in, the ones already in go back."""
+    old = UPDATE_DIR / "old"
+    shutil.rmtree(old, ignore_errors=True)
+    had = [n for n in names if (INSTALL_DIR / n).is_file()]
+    d = read_update()
+    d["trial"] = {"from": VERSION, "to": m["version"], "commit": m.get("commit"), "tries": 0, "names": had}
+    write_update(d)
+    done = []
+    try:
+        for n in names:
+            swap_files([n], UPDATE_DIR / "new", old)
+            done.append(n)
+    except OSError:
+        swap_files([n for n in done if n in had], old)
+        d.pop("trial")
+        write_update(d)
+        raise
+
+
+def restart_agent() -> None:
+    """Start again from the files that are installed now. Linux: in place, as the same process. Under systemd that
+    matters: when the service's main process ends, systemd also ends a darktable that the agent had opened."""
+    args = [a for a in sys.argv[1:] if not a.startswith("--after-pid")]
+    cmd = [sys.executable] + ([] if FROZEN else [str(Path(__file__).resolve())]) + args
+    logging.shutdown()
+    if not IS_WIN:
+        os.execv(cmd[0], cmd)
+    subprocess.Popen(cmd + ["--after-pid=%d" % os.getpid()], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, close_fds=True, env=_new_env(), cwd=str(INSTALL_DIR),
+                     creationflags=0x00000008 | 0x00000200)  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    os._exit(0)
+
+
+def undo_update(why: str) -> bool:
+    """Put the version before back (the new one did not come up). True: the caller restarts."""
+    d = read_update()
+    t = d.pop("trial", None)
+    if not t:
+        return False
+    d["bad"] = ([c for c in d.get("bad") or [] if c != t.get("commit")] + [t.get("commit")])[-10:]
+    d["error"] = "version %s did not work here, back to %s: %s" % (t.get("to"), t.get("from"), why)
+    write_update(d)  # first: whatever happens below, this build is not tried again
+    swap_files(t.get("names") or [], UPDATE_DIR / "old")
+    log.error("update undone: %s", d["error"])
+    return True
+
+
+def trial_start() -> None:
+    """At start: a new version on trial counts its starts; after too many without coming up the old one returns."""
+    if not installed_agent():
+        return
+    d = read_update()
+    t = d.get("trial")
+    if not t:
+        return
+    if t.get("tries", 0) >= UPDATE_TRIES:
+        if undo_update("it stopped %d times while starting" % t["tries"]):
+            restart_agent()
+        return
+    t["tries"] = t.get("tries", 0) + 1
+    write_update(d)
+
+
+class Updater:
+    """Looks for a new build, downloads it in the background, and puts it in when the agent has nothing under way."""
+
+    def __init__(self, agent):
+        self.agent = agent
+        self.on = bool(agent.cfg.get("auto_update", True)) and installed_agent()
+        self.next = time.time() + UPDATE_FIRST
+        self.last = 0.0
+        self.thread = None
+        self.ready = None        # (manifest, names) downloaded and checked
+        self.dt_open = None
+        self.error = read_update().get("error", "") if self.on else ""
+
+    def state(self) -> dict:
+        return {"on": self.on, "checked": self.last or None, "error": self.error or None,
+                "waiting": self.ready[0]["version"] if self.ready else None}
+
+    def confirm(self) -> None:
+        """This run got through a whole round of the main loop: the version on trial stays."""
+        d = read_update()
+        t = d.pop("trial", None)
+        if not t:
+            return
+        d.pop("error", None)
+        self.error = ""
+        d["last"] = {"from": t.get("from"), "to": t.get("to"), "at": time.time()}
+        write_update(d)
+        shutil.rmtree(UPDATE_DIR, ignore_errors=True)
+        log.info("updated from %s to %s", t.get("from"), t.get("to"))
+
+    def tick(self) -> None:
+        if not self.on:
+            return
+        now = time.time()
+        opened, self.dt_open = self.dt_open is False, bridge_alive()
+        if opened and self.dt_open and now - self.last > 600:
+            self.next = min(self.next, now)  # darktable was just opened: a good moment to look
+        if self.ready:
+            if self.agent.idle():
+                (m, names), self.ready = self.ready, None
+                log.info("putting in version %s (%s)", m["version"], str(m.get("commit"))[:7])
+                try:
+                    install_update(m, names)
+                except OSError as e:
+                    self._failed("could not replace the agent's files: %s" % e)
+                    return
+                restart_agent()
+            return
+        if now >= self.next and not (self.thread and self.thread.is_alive()):
+            self.next = now + UPDATE_EVERY
+            self.thread = threading.Thread(target=self.look, name="update", daemon=True)
+            self.thread.start()
+
+    def _failed(self, why) -> None:
+        self.error = str(why)
+        log.warning("agent update: %s", why)
+
+    def look(self) -> None:
+        self.last = time.time()
+        m = {}
+        try:
+            with urllib.request.urlopen(UPDATE_URL + "agent-update.json", timeout=30) as r:
+                m = json.loads(r.read(1 << 20))
+            want = update_wanted(m)
+            if not want:
+                self.error = ""
+                return
+            if m.get("commit") in (read_update().get("bad") or []):
+                return  # self.error still says why
+            log.info("version %s is out (this is %s): downloading", m["version"], VERSION)
+            self.ready = (m, stage_update(m, want))
+            self.error = ""
+            self.agent.wake.set()
+        except UpdateRejected as e:
+            d = read_update()
+            d["bad"] = ((d.get("bad") or []) + [m.get("commit")])[-10:]
+            d["error"] = str(e)
+            write_update(d)
+            self._failed(e)
+        except Exception as e:  # no network, a build being published right now, ...: the next look tries again
+            self._failed(e)
+
+
 class Agent:
     def __init__(self, cfg: dict):
         self.cfg = cfg
@@ -1853,6 +2152,7 @@ class Agent:
         self.luts = LutSync(self)
         self.renderer = Renderer(self)  # previews that show the edit (darktable-cli)
         self.render_seen = set()        # render jobs this run has taken
+        self.updater = Updater(self)
         refresh_bridge(cfg)             # a newer darktable bridge came with this agent: put it in      # R19: darktable's LUT folder
         for d in (WORK, BRIDGE / "outbox"):
             d.mkdir(parents=True, exist_ok=True)
@@ -1878,7 +2178,7 @@ class Agent:
                   for it in sorted(self.items.values(), key=lambda x: x.get("checkout_ts", 0))]
         running = darktable_running()
         return {"working_set": ws, "darktable_running": running, "bridge_alive": bridge_alive(),
-                "bridge_status": bridge_status(running), "version": VERSION, "message": self.message,
+                "bridge_status": bridge_status(running), "version": VERSION, "update": self.updater.state(), "message": self.message,
                 "agent_started": AGENT_STARTED,
                 "local_url": LOCAL["url"] or HOST["url"], "local_error": LOCAL["error"] or HOST["error"],
                 **({"shared_update": self.shared.update} if self.shared.active() else {}),
@@ -2804,7 +3104,23 @@ class Agent:
     def worker(self):
         while True:
             job = self.jobs.get()
-            self.handle(job)
+            try:
+                self.handle(job)
+            finally:
+                self.jobs.task_done()  # idle() counts the jobs that are not finished
+
+    def idle(self) -> bool:
+        """Nothing under way that a restart would cut off (looked at from the main loop, which hands out the jobs)."""
+        with self.lock:
+            if self.jobs.unfinished_tasks or self.batches or any(it.get("step") for it in self.items.values()):
+                return False
+        if self.renderer.waiting or self.bridge.pending or (self.luts.running and self.luts.running.is_alive()):
+            return False
+        srv = LOCAL.get("server") or HOST.get("server")  # this PC's library: a request or a move to the NAS under way
+        if srv is not None and getattr(srv.server_state, "tasks", None):
+            return False
+        tr = sys.modules.get("lpl.transfer")
+        return not (tr and tr.state.get("running"))
 
     def run(self, once=False):
         self.recover()
@@ -2851,6 +3167,12 @@ class Agent:
                 self.luts.tick()
             except Exception as e:
                 log.warning("LUT folder: %s", e)
+            if not once:
+                try:
+                    self.updater.confirm()
+                    self.updater.tick()
+                except Exception:
+                    log.exception("agent update")
             if once:
                 time.sleep(0.5)
                 if self.luts.running is not None:
@@ -3029,9 +3351,14 @@ def main():
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--install-bridge", action="store_true")
     ap.add_argument("--once", action="store_true", help="one heartbeat + jobs, then exit (testing)")
+    ap.add_argument("--version", action="store_true")
+    ap.add_argument("--after-pid", type=int, help=argparse.SUPPRESS)  # an update on Windows: the agent this one replaces
     ap.add_argument("--server")
     ap.add_argument("--selftest", action="store_true", help="start the local library briefly and check it answers (build check)")
     a = ap.parse_args()
+    if a.version:
+        print(VERSION)
+        return
     data_dir().mkdir(parents=True, exist_ok=True)
     handlers = [RotatingFileHandler(LOG_FILE, maxBytes=1_000_000, backupCount=2, encoding="utf-8")]
     if sys.stdout and sys.stdout.isatty():
@@ -3056,6 +3383,12 @@ def main():
                           "data": str(data_dir()), "darktable": cfg.get("darktable") or find_darktable(),
                           "state": Agent(cfg).state()}, indent=2))
         return
+    for _ in range(60):  # the one before still holds the library's port and its own files
+        if not a.after_pid or not pid_alive(a.after_pid):
+            break
+        time.sleep(0.5)
+    if not a.once:
+        trial_start()
     Agent(cfg).run(once=a.once)
 
 
@@ -3075,6 +3408,11 @@ def main_safe():
                 f.write("%s CRASH\n%s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
         except OSError:
             pass
+        try:  # a version just put in by an update: the one before comes back
+            if installed_agent() and (read_update().get("trial") or {}).get("tries") and undo_update(text.strip().splitlines()[-1]):
+                restart_agent()
+        except Exception as e:
+            log.error("could not go back to the version before: %s", e)
         if sys.stderr:
             sys.stderr.write("\nThe LightPhotoLibrary agent stopped with an error:\n%s\nAlso written in %s\n" % (text, LOG_FILE))
         if sys.stdin and sys.stdin.isatty():
