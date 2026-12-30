@@ -5,6 +5,7 @@
 // Stored in this browser only (localStorage "lpl.phone.layout"), like the rest of the phone's own UI state.
 import type { Filters, Photo, SortLevel } from './api'
 import { fmtMonth, leaf } from './fields.ts'
+import { datesText } from './dates.ts'
 
 export type Layout = 'grid' | 'justified' | 'list' | 'compact'
 export type LayoutPage = 'lib' | 'folders' | 'series'
@@ -149,6 +150,7 @@ export function activeFilters(f: Filters): string[] {
   if (f.tag) out.push(leaf(f.tag))
   if (f.tags?.length) out.push(f.tags.length === 1 ? leaf(f.tags[0]) : `${f.tags.length} tags`)
   if (f.month) out.push(fmtMonth(f.month + '-01'))
+  if (f.dates?.length) out.push(datesText(f.dates))
   if (f.date_from || f.date_to) out.push('dates')
   if (f.edited) out.push(f.edited === 'yes' ? 'edited' : 'not edited')
   if (f.preview) out.push('stale previews')

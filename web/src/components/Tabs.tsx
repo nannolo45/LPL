@@ -4,6 +4,7 @@ import { resolveTarget, targetName } from '../seriesnav'
 import { TabState, useStore, View, WTab } from '../store'
 import { fmtMonth, leaf } from '../fields'
 import { keysOf, useShortcutsVersion } from '../shortcuts'
+import { datesText } from '../dates'
 
 const ICON: Record<View, JSX.Element> = {
   grid: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.2" /><rect x="13.5" y="3.5" width="7" height="7" rx="1.2" /><rect x="3.5" y="13.5" width="7" height="7" rx="1.2" /><rect x="13.5" y="13.5" width="7" height="7" rx="1.2" /></svg>,
@@ -37,6 +38,7 @@ export function tabTitle(t: WTab, series: SeriesInfo[], folders: SeriesFolder[] 
   if (f.tag) parts.push(leaf(f.tag))
   if (f.tags?.length) parts.push(f.tags.map(leaf).join(', '))
   if (f.month) parts.push(fmtMonth(f.month + '-01'))
+  if (f.dates?.length) parts.push(datesText(f.dates))
   if (f.q) parts.push(`“${f.q}”`)
   if (f.ratings?.length) parts.push(f.ratings.map(r => (r > 0 ? '★' + r : r === 0 ? 'unrated' : 'rejected')).join(' '))
   if (f.labels?.length) parts.push(`${f.labels.length} label${f.labels.length > 1 ? 's' : ''}`)

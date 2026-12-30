@@ -108,6 +108,8 @@ export interface Filters {
   folder?: string | null
   subfolders?: boolean
   month?: string | null
+  /** capture dates: years, months or days ('2026', '2026-12', '2026-12-30'; 'none' = no date); any of them (dates.ts) */
+  dates?: string[]
   tag?: string | null
   series?: number | null
   /** every series of a series folder, one after the other */
@@ -290,7 +292,7 @@ export const api = {
   folderPin: (fid: number, photo_id: number, version: number | null) => call('PUT', `/api/series-folders/${fid}/pin`, { photo_id, version }),
   edits: (id: number) => call<{ edits: EditEvent[] }>('GET', `/api/photos/${id}/edits`),
   meta: (body: Record<string, unknown>) => call<{ items: Photo[]; errors: string[] }>('POST', '/api/meta', body),
-  facets: () => call<{ lenses: { v: string; n: number }[]; cameras: { v: string; n: number }[]; formats: { v: string; n: number; raw?: boolean }[]; hidden_photos?: number }>('GET', '/api/facets'),
+  facets: () => call<{ lenses: { v: string; n: number }[]; cameras: { v: string; n: number }[]; formats: { v: string; n: number; raw?: boolean }[]; dates?: { v: string; n: number }[]; hidden_photos?: number }>('GET', '/api/facets'),
   hide: (ids: number[], hidden: boolean) => call<{ changed: number; hidden_photos: number }>('POST', '/api/photos/hide', { ids, hidden }),
   folders: () => call<FoldersResult>('GET', '/api/folders'),
   folderHide: (path: string, hidden: boolean) => call<{ hidden: string[] }>('POST', '/api/folders/hide', { path, hidden }),

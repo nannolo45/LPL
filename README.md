@@ -17,7 +17,7 @@ NAS (Docker)                                 your PC
 
 - **Library**: grid, list, folders (as tiles, in your own order), timeline. Browsing uses previews stored by LPL, so it never waits for the NAS to read RAW files.
 - **Sorting**: any number of levels ("capture time, then lens, then rating…"), every darktable sort plus lens, camera, focal length, aperture, ISO, exposure, tag, edited. Group headings by the first level.
-- **Filters**: text, rating, colour labels (any/all), lens, camera, edited, folder, month, tag, series.
+- **Filters**: text, rating, colour labels (any/all), lens, camera, edited, date taken (year, month, day), folder, tag, series.
 - **Tags**: darktable's model: hierarchy with `|`, attach/detach on a selection, create, rename/move, delete, synonyms, category/private, suggestions. Written to the `.xmp` sidecars exactly the way darktable reads them.
 - **Series board**: drag photos freely, frames as chapters, a maybe pile, live reading order. Series are also tags (`series|name`).
 - **Series folders and Strip mode**: a folder holds several series with one shared board (each frame is a series); every series or folder can also be shown as a **Strip** (one lane per series or frame, drag photos and lanes), and the board can be linked to the strip or left free. Folders can hold folders, to any depth: on the board of its top-level folder a subfolder is a group frame around its series' frames, in the Strip a foldable group heading. Folders and series can be put in any order. See `docs/series-folders-strip.md`.
@@ -145,5 +145,5 @@ cd web && npm install && npm run dev
 
 ## Known limits in 0.1
 - darktable duplicates (`IMG_01_02.RAF.xmp`) are versions of their photo (one tile with a count badge, a versions strip in the photo panel): see [docs/versions-r17.md](docs/versions-r17.md). The PC agent does not fetch or send them yet.
-- Exporting a series in order, map view and date/numeric range filters are planned.
+- Exporting a series in order, map view and numeric range filters are planned.
 - The darktable bridge uses darktable's Lua API (`dispatch`, `display_image`, `apply_sidecar`, `write_image`); it was written against the documented API and tested with a mock, so please report the first real run.

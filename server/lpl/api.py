@@ -553,8 +553,16 @@ def facets():
         k = query.format_of(r["ext"])
         fm[k] = fm.get(k, 0) + r["n"]
     formats = [{"v": k, "n": n, "raw": k.lower() in RAW_EXTS} for k, n in sorted(fm.items(), key=lambda kv: (-kv[1], kv[0]))]
+    # photos per capture day (the Date filter adds them up to months and years); "none": photos without a date
+    dm: Dict[str, int] = {}
+    for r in c.execute("SELECT substr(taken,1,10) d, COUNT(*) n FROM photos WHERE missing=0 GROUP BY d").fetchall():
+        if r["d"] is None:
+            dm["none"] = r["n"]
+        elif len(r["d"]) == 10 and query.DATE_PREFIX.match(r["d"]) and "01" <= r["d"][5:7] <= "12":
+            dm[r["d"]] = r["n"]
+    dates = [{"v": k, "n": n} for k, n in sorted(dm.items())]
     hidden = c.execute("SELECT COUNT(*) n FROM photos WHERE missing=0 AND hidden=1").fetchone()["n"]
-    return {"lenses": lenses, "cameras": cams, "formats": formats, "hidden_photos": hidden}
+    return {"lenses": lenses, "cameras": cams, "formats": formats, "dates": dates, "hidden_photos": hidden}
 
 
 @app.post("/api/photos/hide")
@@ -1057,7 +1065,7 @@ def _match(sid: int, filters: Dict[str, Any], sort: List[Dict[str, str]]):
     f = dict(filters or {})
     for k in ("series", "ids", "not_in_series"):
         f.pop(k, None)
-    if not any(f.get(k) for k in ("folders", "folder", "ratings", "labels", "tags", "tag", "lenses", "cameras", "formats", "date_from", "date_to", "q", "edited", "preview", "exports", "month", "names")):
+    if not any(f.get(k) for k in ("folders", "folder", "ratings", "labels", "tags", "tag", "lenses", "cameras", "formats", "date_from", "date_to", "dates", "q", "edited", "preview", "exports", "month", "names")):
         raise HTTPException(400, "pick at least one folder or criterion")
     c = db.conn()
     where, args, join = query.build_where(f)
