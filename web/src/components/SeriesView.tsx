@@ -13,6 +13,9 @@ import { FolderIcon, LinkIcon, SeriesTree } from './SeriesTree'
 import { AddPhotosDialog } from './AddPhotos'
 import { getFindState, setFindState, useFindState } from '../find'
 import { FindBox, SearchIcon } from './FindBox'
+import { FilterIcon, SeriesFilterPanel } from './SeriesFilter'
+import { EMPTY_SCOPE, isFiltered, isSorted, SERIES_SORT, useSeriesScope } from '../seriesfilter'
+import { activeFilters, sortLabel } from '../phonelayout'
 import { actionFor, keysOf } from '../shortcuts'
 import { updatePreviews } from './RenderProgress'
 
@@ -121,8 +124,13 @@ export function SeriesView() {
   const [info, setInfo] = useState<{ hidden: number; maybe: number }>({ hidden: 0, maybe: 0 })
   const [busy, setBusy] = useState(false)
   // the left side in Strip mode: the series tree, or the photo panel to drag photos in from (remembered on this device)
-  const [side, setSideRaw] = useState<'series' | 'photos'>(() => { try { return localStorage.getItem('lpl.strip.side') === 'photos' ? 'photos' : 'series' } catch { return 'series' } })
-  const setSide = (v: 'series' | 'photos') => { setSideRaw(v); try { localStorage.setItem('lpl.strip.side', v) } catch { /* ignore */ } }
+  const [side, setSideRaw] = useState<'series' | 'photos' | 'filters'>(() => { try { const v = localStorage.getItem('lpl.strip.side'); return v === 'photos' || v === 'filters' ? v : 'series' } catch { return 'series' } })
+  // the filters and sort of what is open: only what is shown, nothing in the series changes
+  const [scope, setScope] = useSeriesScope(s.activeTab + ':' + key)
+  const [shownN, setShownN] = useState<number | null>(null)   // photos the filters leave (null: no filter)
+  const [sheet, setSheet] = useState(false)                   // phone: the filters sheet
+  useBackLayer(phone && sheet, () => setSheet(false))
+  const setSide = (v: 'series' | 'photos' | 'filters') => { setSideRaw(v); try { localStorage.setItem('lpl.strip.side', v) } catch { /* ignore */ } }
   const [members, setMembers] = useState<Map<number, string>>(new Map())
   const [srcRev, setSrcRev] = useState(0)
   const ext = useRef<ExtDrag | null>(null)
@@ -131,7 +139,7 @@ export function SeriesView() {
   const setFind = (f: (r: typeof find) => typeof find) => setFindState({ req: f(getFindState().req) })
   const setFindCount = (c: Parameters<typeof setFindState>[0]['count']) => setFindState({ count: c })
   const [findOpen, setFindOpen] = useState(false)   // phone: the find row is open
-  useEffect(() => { const m = readMode(key); setModeRaw(m); setBoardSeen(m === 'board'); setAdding(false); setDlg(null); setInfo({ hidden: 0, maybe: 0 }); setFind(f => ({ q: '', n: f.n, dir: 1 })); setFindCount(null); setFindOpen(false) }, [key])
+  useEffect(() => { const m = readMode(key); setModeRaw(m); setBoardSeen(m === 'board'); setAdding(false); setSheet(false); setShownN(null); setDlg(null); setInfo({ hidden: 0, maybe: 0 }); setFind(f => ({ q: '', n: f.n, dir: 1 })); setFindCount(null); setFindOpen(false) }, [key])
   useBackLayer(phone && findOpen, () => { setFindOpen(false); setFind(f => ({ ...f, q: '' })) })
   // "Open as board" on a frame's lane: to the board, which then shows the frame
   useEffect(() => {
@@ -195,13 +203,21 @@ export function SeriesView() {
   const showHidden = !!s.filters.show_hidden
 
   const photosSide = !phone && side === 'photos' && mode === 'strip' && !!target
-  const sideSeg = !phone && mode === 'strip' && !!target && (
+  const filterSide = !phone && side === 'filters' && !!target
+  const filtOn = isFiltered(scope.filters), sortOn = isSorted(scope.sort) && mode === 'strip'
+  const sideSeg = !phone && !!target && (
     <div className="seg ssrc-seg" role="group" aria-label="Left panel">
-      <button className={side === 'series' ? 'on' : ''} aria-pressed={side === 'series'} onClick={() => setSide('series')}>Series</button>
-      <button className={side === 'photos' ? 'on' : ''} aria-pressed={side === 'photos'} onClick={() => setSide('photos')}>Photos</button>
+      <button className={!photosSide && !filterSide ? 'on' : ''} aria-pressed={!photosSide && !filterSide} onClick={() => setSide('series')}>Series</button>
+      {mode === 'strip' && <button className={side === 'photos' ? 'on' : ''} aria-pressed={side === 'photos'} onClick={() => setSide('photos')}>Photos</button>}
+      <button className={side === 'filters' ? 'on' : ''} aria-pressed={side === 'filters'} onClick={() => setSide('filters')}>Filters{filtOn || sortOn ? ' •' : ''}</button>
     </div>
   )
-  const tree = !phone && (photosSide ? (
+  const tree = !phone && (filterSide ? (
+    <nav className="series-list filt" aria-label="Filters and sort">
+      {sideSeg}
+      <SeriesFilterPanel scope={scope} onScope={setScope} strip={mode === 'strip'} />
+    </nav>
+  ) : photosSide ? (
     <nav className="series-list wide" aria-label="Photos to add">
       {sideSeg}
       <StripSource target={target!} name={folder?.name || series?.name || ''} members={members} ext={ext} rev={srcRev} />
@@ -312,6 +328,17 @@ export function SeriesView() {
       {showHidden ? 'showing' : 'show'} {info.hidden} hidden
     </button>
   )
+  // what the filters and sort are doing, with a way out of them wherever you are
+  const af = activeFilters(scope.filters)
+  const filterChip = filtOn && (
+    <button className="chip on sv-filt" title={`Filters: ${af.join(' · ')}. Click to clear them.`} aria-label="Clear the filters" onClick={() => setScope({ filters: EMPTY_SCOPE.filters })}>
+      <span className="ellipsis">{af.length === 1 ? af[0] : `${af.length} filters`}{shownN != null ? ` · ${shownN}` : ''}</span><span>×</span>
+    </button>
+  )
+  const sortChip = sortOn && (
+    <button className="chip on sv-filt" title="Only the view is sorted; the series keeps its own order. Click to go back to it." aria-label="Back to the series order" onClick={() => setScope({ sort: SERIES_SORT })}><span className="ellipsis">{sortLabel(scope.sort)}</span><span>×</span></button>
+  )
+  const filterBtn = <button type="button" className={'btn sv-findbtn' + (filtOn || sortOn ? ' primary' : '')} aria-label="Filters and sort" onClick={() => setSheet(true)}><FilterIcon /></button>
   // "+ Add": photos, or a new strip (a series; a frame in a linked single series), straight into a folder if wanted
   const ftree = buildTree(s.series, s.seriesFolders).folders
   const under = folder ? folderSubtree(s.seriesFolders, folder.id) : null
@@ -357,8 +384,9 @@ export function SeriesView() {
             <div className="row sv-bar">
               {seg}
               <span className="sv-count grow" title={counts}>{phoneCount}</span>
-              {findBtn}{add}{more}
+              {findBtn}{filterBtn}{add}{more}
             </div>
+            {(filterChip || sortChip) && <div className="row wrap" style={{ gap: 6 }}>{filterChip}{sortChip}</div>}
             {findBox}
           </div>
         ) : (
@@ -367,7 +395,7 @@ export function SeriesView() {
             {crumbs.map(f => <button key={f.id} className="linkbtn muted sv-crumb" onClick={() => ops.open({ kind: 'folder', id: f.id })} title={`Open the folder ${f.name}`}>{f.name} /</button>)}
             <span className="display" style={{ fontSize: 17, fontWeight: 500 }}>{name}</span>
             <span className="muted" style={{ whiteSpace: 'nowrap' }}>{counts}</span>
-            {seg}{link}{hiddenChip}
+            {seg}{link}{hiddenChip}{filterChip}{sortChip}
             <div className="grow" />
             {add}
             <button type="button" className="sv-more sv-full-btn" aria-pressed={full} onClick={() => toggleFull()}
@@ -379,8 +407,8 @@ export function SeriesView() {
           </div>
         )}
         <div className="sv-body">
-          {boardSeen && <div className={'sv-pane' + (mode === 'board' ? '' : ' off')}><BoardView key={key} target={target} active={mode === 'board'} onInfo={i => { if (mode === 'board') setInfo(i) }} find={find} onFind={setFindCount} /></div>}
-          {mode === 'strip' && <div className="sv-pane"><StripView key={key} target={target} name={name} folder={folder} ops={ops} ext={ext} newReq={newStripReq} find={find} onFind={setFindCount}
+          {boardSeen && <div className={'sv-pane' + (mode === 'board' ? '' : ' off')}><BoardView key={key} target={target} active={mode === 'board'} onInfo={i => { if (mode === 'board') setInfo(i) }} find={find} onFind={setFindCount} scope={scope} onShown={setShownN} /></div>}
+          {mode === 'strip' && <div className="sv-pane"><StripView key={key} target={target} name={name} folder={folder} ops={ops} ext={ext} newReq={newStripReq} find={find} onFind={setFindCount} scope={scope} onShown={setShownN}
             onInfo={i => { setInfo({ hidden: i.hidden, maybe: 0 }); if (i.members) setMembers(i.members) }}
             onAdded={() => setSrcRev(r => r + 1)}
             onNewSeries={async ids => {
@@ -390,6 +418,16 @@ export function SeriesView() {
             }} /></div>}
         </div>
       </div>
+      {phone && sheet && (
+        <>
+          <div className="backdrop" onClick={() => setSheet(false)} />
+          <div className="sheet" role="dialog" aria-label="Filters and sort">
+            <span className="grab" />
+            <div className="row sheet-h"><span className="display grow sheet-t">Filters and sort</span><button className="btn big sheet-x" onClick={() => setSheet(false)}>Done</button></div>
+            <SeriesFilterPanel scope={scope} onScope={setScope} strip={mode === 'strip'} />
+          </div>
+        </>
+      )}
       {adding && <AddPhotosDialog target={target} name={name} onClose={() => setAdding(false)} onAdded={n => { setAdding(false); s.toast(`${n} photo${n === 1 ? '' : 's'} added to “${name}”`); changed() }} />}
       {dlg && <LinkDialog target={target} name={name} st={dlg} canUndo={boardSeen} onPick={relink} onClose={() => setDlg(null)} />}
       {ops.node}

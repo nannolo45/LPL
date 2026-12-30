@@ -237,7 +237,7 @@ def build_where(f: Dict[str, Any]) -> Tuple[str, List[Any], str]:
                      "LEFT JOIN autotag_overrides ao ON ao.photo_id=p2.id AND ao.rule='bnw' WHERE %s)" % " OR ".join(parts[x] for x in look))
     ids = f.get("ids")
     if ids:
-        ids = [int(i) for i in ids][:5000]
+        ids = [int(i) for i in ids][:20000]
         where.append("p.id IN (%s)" % ",".join(str(i) for i in ids))
     return " AND ".join(where), args, join
 
