@@ -94,6 +94,10 @@ export interface Store {
 
 const Ctx = createContext<Store | null>(null)
 export const useStore = () => useContext(Ctx) as Store
+/** The same store with some of it replaced: the filter and sort panels work on a series with it (SeriesFilter.tsx). */
+export function StoreScope({ over, children }: { over: Partial<Store>; children: React.ReactNode }) {
+  return <Ctx.Provider value={{ ...useStore(), ...over }}>{children}</Ctx.Provider>
+}
 
 function useMedia(q: string) {
   const [m, setM] = useState(() => window.matchMedia(q).matches)

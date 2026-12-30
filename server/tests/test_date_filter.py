@@ -50,3 +50,13 @@ def test_facets_and_series_match(dated):
     sid = dated.post("/api/series", json={"name": "dates-s", "ids": []}).json()["id"]
     r = dated.post("/api/series/%d/match" % sid, json={"filters": {"dates": ["2026"]}})
     assert r.status_code == 200, r.text
+
+
+def test_ids_inside_a_series_for_its_view(dated):
+    """What the Series view asks (web/src/seriesfilter.ts): matching photos of a set, and a series in another sort."""
+    by = {p["filename"]: p["id"] for p in dated.post("/api/photos/query", json={"filters": {"folder": "dates"}, "limit": 100}).json()["items"]}
+    ask = lambda f, sort=(): dated.post("/api/photos/ids", json={"filters": f, "sort": list(sort)}).json()["ids"]
+    assert sorted(ask({"ids": [by["a"], by["c"], by["d"]], "ratings": [5]})) == sorted([by["a"], by["c"]])
+    sid = dated.post("/api/series", json={"name": "dates-v", "ids": [by["d"], by["a"], by["c"]]}).json()["id"]
+    got = ask({"series": sid}, [{"f": "rating", "d": "desc"}, {"f": "custom", "d": "asc"}])
+    assert got == [by["a"], by["c"], by["d"]]

@@ -17,6 +17,7 @@ import { VersionBadge } from './Versions'
 import { byDay, tray, useTray } from '../tray'
 import { FindCount, FindReq, useFind } from '../find'
 import { gesture } from '../gestures'
+import { arrange, isFiltered, isSorted, matches, SeriesScope, useMatch } from '../seriesfilter'
 
 const hexA = (hex: string, a: number) => { const n = parseInt(hex.slice(1), 16); return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})` }
 const Grip = () => <svg width="14" height="16" viewBox="0 0 14 16" fill="currentColor" aria-hidden="true"><circle cx="4" cy="3" r="1.3" /><circle cx="10" cy="3" r="1.3" /><circle cx="4" cy="8" r="1.3" /><circle cx="10" cy="8" r="1.3" /><circle cx="4" cy="13" r="1.3" /><circle cx="10" cy="13" r="1.3" /></svg>
@@ -55,6 +56,7 @@ function NameEdit({ value, label, onDone }: { value: string; label: string; onDo
 type LaneProps = {
   lane: Lane; shown: Photo[]; selKey: string; folder: boolean; linked: boolean; canReorder: boolean; phone: boolean; menu: MenuItem[] | null; depth?: number
   editing: boolean; canRename: boolean; act: LaneActs; trayN: number
+  of?: number         // filtered: out of how many photos
   foundKey?: string   // photos matching the find box
   grid?: boolean      // shown alone, its photos wrapping in rows (no sideways scrolling)
 }
@@ -70,7 +72,7 @@ function GridIcon() {
 
 /** One lane: its header and its photos in a row that scrolls sideways (or, shown alone as a grid, in rows). Drawn again only when its own photos,
  *  numbers or selection change; everything that happens while dragging is done on the page directly (StripView). */
-const LaneRow = memo(function LaneRow({ lane, shown, selKey, folder, linked, canReorder, phone, menu, depth = 0, editing, canRename, act, trayN, foundKey, grid }: LaneProps) {
+const LaneRow = memo(function LaneRow({ lane, shown, selKey, folder, linked, canReorder, phone, menu, depth = 0, editing, canRename, act, trayN, of, foundKey, grid }: LaneProps) {
   const sel = useMemo(() => new Set(selKey ? selKey.split(',').map(Number) : []), [selKey])
   const found = useMemo(() => new Set(foundKey ? foundKey.split(',').map(Number) : []), [foundKey])
   const c = lane.color
@@ -86,7 +88,7 @@ const LaneRow = memo(function LaneRow({ lane, shown, selKey, folder, linked, can
           ? <NameEdit value={lane.label} label={`New name for ${lane.label}`} onDone={v => act.rename(lane.key, v)} />
           : <span className={'lane-name display' + (isNameTapRename(phone, canRename) ? ' tap' : '')} onDoubleClick={canRename ? () => act.edit(lane.key) : undefined} onClick={isNameTapRename(phone, canRename) ? () => act.edit(lane.key) : undefined} title={canRename ? 'Double-click to rename' : undefined}>{lane.label}</span>}
         {canRename && !editing && !phone && <button type="button" className="lane-ren" aria-label={`Rename ${lane.label}`} title={phone ? `Rename ${lane.label}` : 'Rename (or double-click the name, or F2)'} onClick={() => act.edit(lane.key)}><Pencil /></button>}
-        <span className="lane-n">{phone ? n : `${n} photo${n === 1 ? '' : 's'}`}{lane.maybe ? ' · not in series' : ''}</span>
+        <span className="lane-n">{of != null ? `${n} of ${of}` : phone ? n : `${n} photo${n === 1 ? '' : 's'}`}{lane.maybe ? ' · not in series' : ''}</span>
         <div className="grow" />
         {!phone && lane.frame && (lane.series || lane.key[0] === 'f') && (
           // the lane's frame on the board: one click goes there (the board zooms to it and picks it)
@@ -111,7 +113,7 @@ const LaneRow = memo(function LaneRow({ lane, shown, selKey, folder, linked, can
             <span className="cap">{p.filename}</span>
           </button>
         ))}
-        {!n && <span className="srow-empty">Drop photos here</span>}
+        {!n && <span className="srow-empty">{of ? 'None match the filters' : 'Drop photos here'}</span>}
       </div>
     </section>
   )
@@ -133,7 +135,7 @@ type DragState = {
  *  thumbnails in order. Drag a photo to another place or lane, several at once with Ctrl/Shift, a lane by its
  *  handle; on a touch screen press and hold first. While dragging nothing is drawn again by React: the lifted
  *  photo, the drop mark and the note next to the pointer are moved on the page directly. */
-export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext, onAdded, find, onFind, newReq }: {
+export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext, onAdded, find, onFind, newReq, scope, onShown }: {
   target: Target; name: string; folder: SeriesFolder | null; ops: SeriesOps
   onInfo?: (i: StripInfo) => void; onNewSeries?: (ids?: number[]) => void
   /** filled by the strip: lets the photo panel drag photos in */
@@ -144,6 +146,8 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
   find?: FindReq; onFind?: (c: FindCount) => void
   /** bumped by the header's "+ Add › New strip": name a new strip in place at the end, scrolled into view */
   newReq?: number
+  /** the filters and sort of the strip (only what is shown), and how many photos they leave */
+  scope?: SeriesScope; onShown?: (n: number | null) => void
 }) {
   const s = useStore()
   const rev = useSeriesRev()
@@ -189,7 +193,10 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
   useEffect(() => { if (rev && rev !== ownRev.current) load() }, [rev])
 
   const lanes = data?.lanes || []
-  const shownOf = useMemo(() => new Map(lanes.map(l => [l.key, showHidden ? l.photos : l.photos.filter(p => !p.hidden)])), [lanes, showHidden])
+  const laneIds = useMemo(() => lanes.flatMap(l => l.photos.map(p => p.id)), [lanes])
+  const match = useMatch(scope, target, laneIds, true, s.toast)
+  const sorted = !!match && !!scope && isSorted(scope.sort), filtered = !!match && !!scope && isFiltered(scope.filters)
+  const shownOf = useMemo(() => new Map(lanes.map(l => [l.key, arrange(showHidden ? l.photos : l.photos.filter(p => !p.hidden), match, filtered, sorted)])), [lanes, showHidden, match, filtered, sorted])
   const all = useMemo(() => lanes.flatMap(l => shownOf.get(l.key) || []), [lanes, shownOf])
   const byId = useMemo(() => new Map(all.map(p => [p.id, p])), [all])
   const laneOf = useMemo(() => { const m = new Map<number, string>(); for (const l of lanes) for (const p of l.photos) m.set(p.id, l.key); return m }, [lanes])
@@ -202,7 +209,12 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     const rank = (l: Lane) => (l.series && at.has(l.series.id) ? at.get(l.series.id)! : 1e9)
     return [...lanes].sort((a, b) => rank(a) - rank(b)).flatMap(l => shownOf.get(l.key) || [])
   }, [all, lanes, shownOf, data?.tree, isFolder])
-  const allPhotos = useMemo(() => lanes.flatMap(l => l.photos), [lanes])
+  const allPhotos = useMemo(() => lanes.flatMap(l => l.photos).filter(p => !filtered || matches(match, p.id)), [lanes, match, filtered])
+  // photos the filters leave out don't stay selected: a rating given now must not reach photos you don't see
+  useEffect(() => {
+    onShown?.(filtered ? all.length : null)
+    if (filtered && s.sel.some(id => laneOf.has(id) && !matches(match, id))) s.setSel(s.sel.filter(id => !laneOf.has(id) || matches(match, id)))
+  }, [all, filtered, match])
   const found = useFind({
     list: findList, all: allPhotos, req: find, active: true, onCount: onFind, startAt: s.sel[0],
     reveal: p => {
@@ -220,8 +232,8 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
       requestAnimationFrame(() => go(10))
     },
   })
-  const state = useRef({ lanes, shownOf, all, byId, laneOf, sel: s.sel, selHere, linked: !!data?.linked, nested: false })
-  state.current = { lanes, shownOf, all, byId, laneOf, sel: s.sel, selHere, linked: !!data?.linked, nested: !isFolder && !!data?.linked && !!data?.ftree?.length }
+  const state = useRef({ lanes, shownOf, all, byId, laneOf, sel: s.sel, selHere, linked: !!data?.linked, nested: false, sorted: false, filtered: false })
+  state.current = { lanes, shownOf, all, byId, laneOf, sel: s.sel, selHere, linked: !!data?.linked, nested: !isFolder && !!data?.linked && !!data?.ftree?.length, sorted, filtered }
 
   useEffect(() => {
     if (!data) return
@@ -486,7 +498,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
         }
         if (tip.current) {
           const lane = state.current.lanes.find(l => l.key === key)
-          const to = lane?.maybe ? null : numAtSlot(shown, d.ids, slot, isFolder ? 0 : (state.current.lanes.slice(0, state.current.lanes.findIndex(l => l.key === key)).reduce((n, l) => n + (l.maybe ? 0 : (state.current.shownOf.get(l.key) || []).filter(p => !p.hidden && !d.ids.includes(p.id)).length), 0)))
+          const to = lane?.maybe || state.current.sorted || state.current.filtered ? null : numAtSlot(shown, d.ids, slot, isFolder ? 0 : (state.current.lanes.slice(0, state.current.lanes.findIndex(l => l.key === key)).reduce((n, l) => n + (l.maybe ? 0 : (state.current.shownOf.get(l.key) || []).filter(p => !p.hidden && !d.ids.includes(p.id)).length), 0)))
           const where = key !== d.from && lane ? ` in ${lane.label}` : ''
           const text = d.ids.length > 1 ? `${d.ids.length} photos → ${to ? num2(to) : lane?.label}${to ? where : ''}`
             : `${d.label} · ${d.num ? num2(d.num) + ' → ' : '→ '}${to ? num2(to) : lane?.label}${to ? where : ''}`
@@ -614,6 +626,11 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     }
     const shown = (st.shownOf.get(d.drop.lane) || []).map(p => p.id)
     const same = d.ids.every(i => st.laneOf.get(i) === d.drop!.lane)
+    if (st.sorted) {  // no places to drop on: only to another lane, at its end
+      if (same) s.toast('The strip is sorted, so photos have no place to drop on. Go back to the series order to arrange them.')
+      else apply(d.ids, d.drop.lane, null)
+      return
+    }
     const { before, noop } = dropBefore(shown, d.ids, d.drop.slot, same)
     if (!noop) apply(d.ids, d.drop.lane, before)
   }
@@ -624,7 +641,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     const lane = st.lanes.find(l => l.key === laneKey)
     if (!lane || !ids.length) return
     const shown = (st.shownOf.get(laneKey) || []).map(p => p.id)
-    const before = slot == null ? null : dropBefore(shown, ids, slot, false).before
+    const before = slot == null || st.sorted ? null : dropBefore(shown, ids, slot, false).before
     const id = ++req.current
     try {
       await snapshot()
@@ -1021,7 +1038,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
       {(() => {
         const row = (l: Lane, depth = 0, grid = false) => {
           const shown = shownOf.get(l.key) || []
-          return <LaneRow key={l.key} grid={grid} lane={l} shown={shown} selKey={shown.filter(p => sel.has(p.id)).map(p => p.id).join(',')} foundKey={found.size ? shown.filter(p => found.has(p.id)).map(p => p.id).join(',') : ''} folder={isFolder} linked={linked} depth={depth}
+          return <LaneRow key={l.key} of={filtered ? (showHidden ? l.photos : l.photos.filter(p => !p.hidden)).length || undefined : undefined} grid={grid} lane={l} shown={shown} selKey={shown.filter(p => sel.has(p.id)).map(p => p.id).join(',')} foundKey={found.size ? shown.filter(p => found.has(p.id)).map(p => p.id).join(',') : ''} folder={isFolder} linked={linked} depth={depth}
             canReorder={isFolder ? lanes.length > 1 || groups.length > 0 : linked && l.frame && !l.maybe && lanes.filter(x => x.frame && !x.maybe).length > 1} phone={phone} menu={laneMenu(l)}
             editing={editKey === l.key} canRename={canRename(l)} act={stableActs} trayN={trayOn ? trayPick().length : 0} />
         }
@@ -1128,7 +1145,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
       {data && (isFolder || (linked && (liftedPhotos || naming?.ids.length))) && !focusKey && (newStrip(target.id, true) || (
         <button type="button" className={'strip-new main' + (liftedPhotos ? ' drop' : '')} onClick={() => setNaming({ folder: target.id, ids: [], ext: false })}>
           {isFolder ? (liftedPhotos ? 'Drop here for a new strip' : `+ New strip in ${name}`) : liftedPhotos ? 'Drop here for a new frame' : '+ New frame'}</button>))}
-      {data && !isFolder && !all.length && <div className="muted" style={{ padding: '6px 2px' }}>No photos in this series yet. “+ Add photos” brings them in.</div>}
+      {data && !isFolder && !laneIds.length && <div className="muted" style={{ padding: '6px 2px' }}>No photos in this series yet. “+ Add photos” brings them in.</div>}
       {data && !(phone && (selHere.length > 0 || trayOn || tipOff)) && (
         <div className="strip-hint">
           {phone

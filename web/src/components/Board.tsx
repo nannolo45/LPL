@@ -16,6 +16,7 @@ import { VersionBadge } from './Versions'
 import { selectionIds } from '../devices'
 import { FindCount, FindReq, useFind } from '../find'
 import { MiroFind } from './MiroFind'
+import { matches, SeriesScope, useMatch } from '../seriesfilter'
 import { UndoBar } from './UndoBar'
 import { gesture } from '../gestures'
 import { fitFrame, MAX_ZOOM, MIN_ZOOM, resizeRect, stepZoom } from '../boardgeom'
@@ -115,10 +116,12 @@ export interface BoardInfo { hidden: number; maybe: number }
 
 /** The board of one series, or the shared board of a folder of series (each frame is then one of its series).
  *  `active` false: kept but not shown (the Series view is in Strip mode): keys are not listened to. */
-export function BoardView({ target, active = true, onInfo, find, onFind }: {
+export function BoardView({ target, active = true, onInfo, find, onFind, scope, onShown }: {
   target: Target; active?: boolean; onInfo?: (i: BoardInfo) => void
   /** find a photo by name (the box is in the Series view's header) */
   find?: FindReq; onFind?: (c: FindCount) => void
+  /** the filters: photos that don't match are faded and can't be picked (they keep their place and still count) */
+  scope?: SeriesScope; onShown?: (n: number | null) => void
 }) {
   const s = useStore()
   const sid: number | null = target.id
@@ -304,6 +307,14 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
   // unless "Show hidden" is on; even then they're dimmed and don't count in the reading order
   const showHidden = !!s.filters.show_hidden
   const shown = useMemo(() => (showHidden ? items : items.filter(it => !it.hidden)), [items, showHidden])
+  const itemIds = useMemo(() => items.map(it => it.id), [items])
+  const match = useMatch(scope, target, itemIds, false, s.toast)
+  const lit = useMemo(() => (match ? shown.filter(it => matches(match, it.id)) : shown), [shown, match])
+  useEffect(() => {
+    if (!active) return
+    onShown?.(match ? lit.length : null)
+    if (match) { const here = new Set(itemIds), keep = (id: number) => !here.has(id) || matches(match, id); if (!s.sel.every(keep)) s.setSel(s.sel.filter(keep)) }
+  }, [active, lit, match])
   const hiddenCount = useMemo(() => items.filter(it => it.hidden).length, [items])
   // the order and the numbers are the server's (a photo's num: its place in its series); in a folder the series follow each other
   const order = useMemo(() => {
@@ -313,11 +324,11 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
   const pos = useMemo(() => new Map(order.map(it => [it.id, it.num!])), [order])
   // find by name: in reading order first, then the photos outside the order, row by row
   const findList = useMemo(() => {
-    const rest = shown.filter(it => !pos.has(it.id)).sort((a, b) => Math.round(a.y / 100) - Math.round(b.y / 100) || a.x - b.x)
+    const rest = lit.filter(it => !pos.has(it.id)).sort((a, b) => Math.round(a.y / 100) - Math.round(b.y / 100) || a.x - b.x)
     return [...order, ...rest]
-  }, [shown, order, pos])
+  }, [lit, order, pos])
   const found = useFind({
-    list: findList, all: items, req: find, active, onCount: onFind, startAt: s.sel[0],
+    list: findList, all: match ? items.filter(it => matches(match, it.id)) : items, req: find, active, onCount: onFind, startAt: s.sel[0],
     reveal: it => { s.setSel([it.id]); setSelShapes([]); setSelFrames([]); const r = itemRect(it); showRect({ x: r.x - 150, y: r.y - 100, w: 450, h: 305 }, Math.max(zoomRef.current, .6)) },
   })
   useEffect(() => { onInfo?.({ hidden: hiddenCount, maybe: isFolder ? 0 : items.length - hiddenCount - order.length }) }, [hiddenCount, items.length, order.length])
@@ -629,7 +640,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
       const p = toBoard(e)
       const r = { x: Math.min(d.x0, p.x), y: Math.min(d.y0, p.y), w: Math.abs(p.x - d.x0), h: Math.abs(p.y - d.y0) }
       setMarquee(r)
-      const ph = shown.filter(it => meets(itemRect(it), r)).map(it => it.id)
+      const ph = lit.filter(it => meets(itemRect(it), r)).map(it => it.id)
       const sh = [
         ...notes.filter(n => meets(n, r)).map(n => n.key),
         ...arrows.filter(a => { const { p: a1, q: b1 } = arrowPts(a); return ptIn(a1, r) && ptIn(b1, r) }).map(a => a.key),
@@ -783,7 +794,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
       if (!active || s.viewer != null || typingIn(e.target)) return
       const a = actionFor(e, ['board', 'photos'])
       if (a === 'pan') { e.preventDefault(); setSpace(true); return }
-      if (a === 'selectAll') { e.preventDefault(); s.setSel(shown.map(i => i.id)); setSelShapes(shapes.map(x => x.key)); return }
+      if (a === 'selectAll') { e.preventDefault(); s.setSel(lit.map(i => i.id)); setSelShapes(shapes.map(x => x.key)); return }
       if (a === 'toolSelect') setTool('select')
       else if (a === 'toolNote') setTool('note')
       else if (a === 'toolArrow') setTool('arrow')
@@ -798,7 +809,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
       else if (a === 'prevFrame') { e.preventDefault(); frameStep(-1) }
       else if (a === 'newFrame') { e.preventDefault(); setTool(t => (t === 'frame' ? 'select' : 'frame')) }
       else if (a === 'fullscreen') {  // in reading order, maybe piles after
-        const list = [...order, ...shown.filter(it => !pos.has(it.id))]
+        const list = [...order, ...shown.filter(it => !pos.has(it.id))].filter(it => matches(match, it.id))
         const k = list.findIndex(it => it.id === selPhotosHere[0])
         if (k >= 0) { e.preventDefault(); s.setFullscreen({ list, index: k }) }
       }
@@ -1034,7 +1045,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
     if (g === 'add') { if (!s.sel.includes(id)) s.setSel([...s.sel, id]); return }
     const how = g === 'open' ? opt.boardPhotoDouble : g
     if (how === 'darktable') { s.editInDarktable([id]); return }
-    const list = [...order, ...shown.filter(it => !pos.has(it.id))]
+    const list = [...order, ...shown.filter(it => !pos.has(it.id))].filter(it => matches(match, it.id))
     const k = list.findIndex(it => it.id === id)
     if ((how === 'fullscreen' || s.isMobile) && k >= 0) s.setFullscreen({ list, index: k })  // the phone has no large view
     else s.setViewer(id)
@@ -1160,7 +1171,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                       const { w, h } = size(it)
                       const n = pos.get(it.id)
                       return (
-                        <button key={it.id} className={'bitem' + (selSet.has(it.id) ? ' sel' : '') + (found.has(it.id) ? ' found' : '') + (it.hidden ? ' hid' : '') + (moving?.photos.has(it.id) ? ' moving' : '')} style={{ left: it.x, top: it.y, width: w, height: h, zIndex: selSet.has(it.id) ? 5 : 1, cursor: grab }}
+                        <button key={it.id} className={'bitem' + (selSet.has(it.id) ? ' sel' : '') + (found.has(it.id) ? ' found' : '') + (it.hidden ? ' hid' : '') + (matches(match, it.id) ? '' : ' faded') + (moving?.photos.has(it.id) ? ' moving' : '')} style={{ left: it.x, top: it.y, width: w, height: h, zIndex: selSet.has(it.id) ? 5 : 1, cursor: grab }}
                           onPointerDown={e => onObjDown(e, { photo: it.id })} onDoubleClick={e => { e.stopPropagation(); if (tool === 'select') photoDouble(it.id) }} aria-label={it.filename + (n ? `, position ${n}` : ', maybe')}>
                           <img src={thumbUrl(it)} alt="" draggable={false} />
                           {(hiDone.current.has(it.id) || (seen && meets(seen, { x: it.x, y: it.y, w, h }) && hiDone.current.add(it.id))) && <img className="hi" src={thumbUrl(it, 'l')} alt="" draggable={false} decoding="async" />}
@@ -1282,13 +1293,13 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                   <span className="small soft">{[selPhotosHere.length ? `${selPhotosHere.length} photo${selPhotosHere.length > 1 ? 's' : ''}` : '', nSh ? `${nSh} note${nSh > 1 ? 's' : ''} or arrow${nSh > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ')}</span>
                   {selNotes.length > 0 && NOTE_COLORS.map(c => <button key={c} className="swatch" style={{ background: c }} aria-label="Note color" onClick={() => colorNotes(c)} />)}
                   {selPhotosHere.length > 0 && s.isMobile && (() => {  // full screen, paging through the board's order
-                    const list = [...order, ...shown.filter(it => !pos.has(it.id))] as unknown as Photo[]
+                    const list = [...order, ...shown.filter(it => !pos.has(it.id))].filter(it => matches(match, it.id)) as unknown as Photo[]
                     const k = list.findIndex(it => it.id === selectionIds(list.map(it => it.id), selPhotosHere)[0])
                     return k >= 0 ? <button className="btn" title="Or double-tap a photo" onClick={() => s.setFullscreen({ list, index: k })}>View full screen</button> : null
                   })()}
                   {selPhotosHere.length > 0 && <button className="btn" onClick={() => s.editInDarktable(selPhotosHere)}>Edit in darktable</button>}
                   {selPhotosHere.length > 0 && s.isMobile && (() => {  // the selected photos in the board's own order (as the full screen view pages through it)
-                    const ids = selectionIds([...order, ...shown.filter(it => !pos.has(it.id))].map(it => it.id), selPhotosHere)
+                    const ids = selectionIds([...order, ...shown.filter(it => !pos.has(it.id))].filter(it => matches(match, it.id)).map(it => it.id), selPhotosHere)
                     return <EditOnPhone ids={ids} start={ids[0]} series={isFolder ? null : sid} className="btn" />
                   })()}
                   {selPhotosHere.length > 0 && <button className="btn" title={`Hide from the library and the board (${keysOf('hide')[0] || 'no key'})`} onClick={() => toggleHidden()}>{selPhotosHere.every(id => byPhoto.get(id)?.hidden) ? 'Unhide' : 'Hide'}</button>}
@@ -1312,7 +1323,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind }: {
                 <button onClick={() => zoomTo(stepZoom(zoom, 1))} aria-label="Zoom in" title={'Zoom in (' + keysOf('zoomIn').join(', ') + ', or Ctrl + wheel)'}>+</button>
               </div>
             </div>
-            {!s.isMobile && <PhotoStrip photos={shown} pos={pos} sel={selSet} lanes={isFolder ? lanes : null} linked={linked} name={name}
+            {!s.isMobile && <PhotoStrip photos={lit} pos={pos} sel={selSet} lanes={isFolder ? lanes : null} linked={linked} name={name}
               onPick={(it, e) => {
                 const add = e.ctrlKey || e.metaKey || e.shiftKey
                 s.setSel(add ? (selSet.has(it.id) ? s.sel.filter(x => x !== it.id) : [...s.sel, it.id]) : [it.id]); if (!add) setSelShapes([])

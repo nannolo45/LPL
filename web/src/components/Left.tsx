@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { SettingsDialog } from './Shortcuts'
 import { useStore } from '../store'
+import { isSorted, SERIES_SORT } from '../seriesfilter'
 import { dirText, field, FIELDS, LABELS, PRESETS } from '../fields'
 import { chipLabel, dateLabel, dateLevel, dateState, datesText, NO_DATE, toggleDate } from '../dates'
 
-export function SortPanel() {
+/** `series`: the sort of an open series (SeriesFilter.tsx): starts from its own order, and has no groups. */
+export function SortPanel({ series }: { series?: boolean } = {}) {
   const s = useStore()
   const levels = s.sort
   const set = (i: number, patch: Partial<{ f: string; d: 'asc' | 'desc' }>) => {
@@ -18,7 +20,7 @@ export function SortPanel() {
     s.setSort([...levels, { f: next, d: 'asc' }])
   }
   const up = (i: number) => { if (!i) return; const n = levels.slice(); [n[i - 1], n[i]] = [n[i], n[i - 1]]; s.setSort(n) }
-  const remove = (i: number) => { const n = levels.filter((_, k) => k !== i); s.setSort(n.length ? n : [{ f: 'taken', d: 'asc' }]) }
+  const remove = (i: number) => { const n = levels.filter((_, k) => k !== i); s.setSort(n.length ? n : series ? SERIES_SORT : [{ f: 'taken', d: 'asc' }]) }
   const firstIsDate = field(levels[0]?.f).t === 'date'
   return (
     <div className="col">
@@ -29,7 +31,7 @@ export function SortPanel() {
         <div className="level" key={i}>
           <span className="pre">{i === 0 ? 'first' : 'then'}</span>
           <select className="input" aria-label={`Sort level ${i + 1}`} value={lv.f} onChange={e => set(i, { f: e.target.value })}>
-            <optgroup label="darktable sorts">{FIELDS.filter(f => f.dt).map(f => <option key={f.v} value={f.v}>{f.l}</option>)}</optgroup>
+            <optgroup label="darktable sorts">{FIELDS.filter(f => f.dt).map(f => <option key={f.v} value={f.v}>{series && f.v === 'custom' ? 'series order' : f.l}</option>)}</optgroup>
             <optgroup label="extra in LightPhotoLibrary">{FIELDS.filter(f => !f.dt).map(f => <option key={f.v} value={f.v}>{f.l}</option>)}</optgroup>
           </select>
           <button className="btn dir" onClick={() => set(i, { d: lv.d === 'asc' ? 'desc' : 'asc' })}>{dirText(lv.f, lv.d)}</button>
@@ -42,13 +44,14 @@ export function SortPanel() {
         {levels.some(l => l.f === 'shuffle') && <button className="btn ghost small" onClick={s.reshuffle}>reshuffle</button>}
       </div>
       <div className="row wrap" style={{ gap: 6 }}>
+        {series && <button className={'chip' + (isSorted(levels) ? '' : ' on')} onClick={() => s.setSort(SERIES_SORT)}>Series order</button>}
         {PRESETS.map(p => <button key={p.label} className="chip" onClick={() => s.setSort(p.sort)}>{p.label}</button>)}
       </div>
-      <label className="row" style={{ cursor: 'pointer' }}>
+      {!series && <label className="row" style={{ cursor: 'pointer' }}>
         <input type="checkbox" checked={s.group} onChange={() => s.setGroup(!s.group)} style={{ accentColor: '#E8A33D' }} />
         <span>Group by the first level</span>
-      </label>
-      {s.group && firstIsDate && (
+      </label>}
+      {!series && s.group && firstIsDate && (
         <div className="row" style={{ paddingLeft: 24, gap: 4 }}>
           {(['day', 'month', 'year'] as const).map(g => <button key={g} className={'chip' + (s.gran === g ? ' on' : '')} onClick={() => s.setGran(g)}>{g}</button>)}
         </div>
@@ -150,7 +153,7 @@ function DateSection() {
 
 const picked = (n: number) => (n ? `${n} selected` : '')
 
-export function FilterPanel() {
+export function FilterPanel({ series }: { series?: boolean } = {}) {
   const s = useStore()
   const f = s.filters
   const labels = f.labels || []
@@ -251,10 +254,10 @@ export function FilterPanel() {
         )}
       </div>
       <span className="tiny muted">Within one filter, any selected value matches; different filters must all match.</span>
-      <label className="row" style={{ cursor: 'pointer' }}>
+      {!series && <label className="row" style={{ cursor: 'pointer' }}>
         <input type="checkbox" checked={f.subfolders !== false} onChange={() => s.patchFilters({ subfolders: f.subfolders === false })} style={{ accentColor: '#E8A33D' }} />
         <span className="small">Include subfolders when a folder is open</span>
-      </label>
+      </label>}
     </div>
   )
 }
