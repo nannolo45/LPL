@@ -4,6 +4,7 @@ import { libScroll, queryKey, useStore } from '../store'
 import { RetryImg } from './RetryImg'
 import { VersionBadge } from './Versions'
 import { captionValue, field, fmtMonth, groupLabel, LABELS, leaf, stars } from '../fields'
+import { dateLabel } from '../dates'
 
 export function Thumb({ p, size = 't', className, style }: { p: Photo; size?: 't' | 'l'; className?: string; style?: React.CSSProperties }) {
   if (p.preview_state < 0) return <div className="ph">no preview</div>
@@ -46,6 +47,7 @@ export function ContextBar() {
   if (f.folder) chips.push({ label: 'folder: ' + f.folder, clear: () => s.patchFilters({ folder: null }) })
   if (f.folders && f.folders.length) chips.push({ label: f.folders.length === 1 ? 'folder: ' + f.folders[0] : `${f.folders.length} folders: ` + f.folders.map(x => x.split('/').pop()).join(', '), clear: () => s.patchFilters({ folders: [] }) })
   if (f.month) chips.push({ label: 'month: ' + fmtMonth(f.month + '-01'), clear: () => s.patchFilters({ month: null }) })
+  if (f.dates?.length) chips.push({ label: 'taken: ' + f.dates.map(dateLabel).join(', '), clear: () => s.patchFilters({ dates: [] }) })
   if (f.tag) chips.push({ label: 'tag: ' + f.tag, clear: () => s.patchFilters({ tag: null }) })
   if (f.series) {
     const se = s.series.find(x => x.id === f.series)

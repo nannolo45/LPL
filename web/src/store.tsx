@@ -64,7 +64,7 @@ export interface Store {
   mergePhotos: (ps: Photo[]) => void
   meta: (body: Record<string, unknown>, ids?: number[]) => Promise<void>
   tags: Tag[]; reloadTags: () => void
-  facets: { lenses: { v: string; n: number }[]; cameras: { v: string; n: number }[]; formats: { v: string; n: number; raw?: boolean }[]; hidden_photos?: number }
+  facets: { lenses: { v: string; n: number }[]; cameras: { v: string; n: number }[]; formats: { v: string; n: number; raw?: boolean }[]; dates?: { v: string; n: number }[]; hidden_photos?: number }
   /** Hide photos from the library views (or show them again); LPL only, files untouched. */
   hidePhotos: (ids: number[], hidden: boolean) => Promise<void>
   series: SeriesInfo[]; reloadSeries: () => void
@@ -210,8 +210,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const reloadSeries = useCallback(() => { api.series().then(r => { setSeries(r.series); setSeriesFolders(r.folders || []) }).catch(() => {}) }, [])
   useEffect(() => {
     reloadTags(); reloadSeries()
-    api.facets().then(setFacets).catch(() => {})
   }, [reloadTags, reloadSeries])
+  // again after a scan that found photos, so a new day, lens or camera can be picked without reloading the page
+  const scanned = status?.scan?.last_result
+  const scanKey = scanned && scanned.new_or_changed ? scanned.ended : 0
+  useEffect(() => { api.facets().then(setFacets).catch(() => {}) }, [scanKey])
 
   useEffect(() => {
     let alive = true

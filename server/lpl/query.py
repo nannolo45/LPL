@@ -83,6 +83,9 @@ def name_tokens(v) -> List[str]:
     return out[:2000]
 
 
+DATE_PREFIX = re.compile(r"\d{4}(-\d\d(-\d\d)?)?\Z")
+
+
 def build_where(f: Dict[str, Any]) -> Tuple[str, List[Any], str]:
     where = ["p.missing=0"]
     args: List[Any] = []
@@ -178,6 +181,13 @@ def build_where(f: Dict[str, Any]) -> Tuple[str, List[Any], str]:
     if month:
         where.append("substr(p.taken,1,7)=?")
         args.append(month)
+    dates = f.get("dates") or []
+    ds = sorted({d for d in dates if isinstance(d, str) and DATE_PREFIX.match(d)})
+    if ds or "none" in dates:  # years, months or days ("2026", "2026-12", "2026-12-30"), any of them; "none": no date
+        ors = ["(p.taken>=? AND p.taken<?)"] * len(ds) + (["p.taken IS NULL"] if "none" in dates else [])
+        where.append("(" + " OR ".join(ors) + ")")
+        for d in ds:
+            args += [d, d + "~"]  # '~' sorts after '-' and 'T'
     tag = f.get("tag")
     if tag:
         where.append("EXISTS (SELECT 1 FROM photo_tags pt JOIN tags t ON t.id=pt.tag_id WHERE pt.photo_id=p.id AND (t.path=? OR t.path LIKE ? ESCAPE '\\'))")

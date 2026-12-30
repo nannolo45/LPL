@@ -3,6 +3,7 @@ import { api } from '../api'
 import { SettingsDialog } from './Shortcuts'
 import { useStore } from '../store'
 import { dirText, field, FIELDS, LABELS, PRESETS } from '../fields'
+import { chipLabel, dateLabel, dateLevel, dateState, datesText, NO_DATE, toggleDate } from '../dates'
 
 export function SortPanel() {
   const s = useStore()
@@ -103,6 +104,50 @@ function LookHint() {
   )
 }
 
+/** Years, then the months of each picked year, then the days of each picked month (docs/date-filter.md). */
+function DateSection() {
+  const s = useStore()
+  const days = s.facets.dates || []
+  // a month opened from the Timeline shows here as picked, and is refined from here
+  const dates = s.filters.dates?.length ? s.filters.dates : s.filters.month ? [s.filters.month] : []
+  const set = (d: string[]) => s.patchFilters({ dates: d, month: null })
+  const years = dateLevel(days, '')
+  const undated = days.find(d => d.v === NO_DATE)
+  const open = (l: { v: string }[]) => l.filter(x => dateState(dates, x.v) !== 'off')
+  const chip = (d: { v: string; n: number }) => {
+    const st = dateState(dates, d.v)
+    return (
+      <button key={d.v} className={'chip' + (st === 'off' ? '' : ' on')} style={{ borderStyle: st === 'part' ? 'dashed' : undefined }} aria-pressed={st === 'part' ? 'mixed' : st === 'on'}
+        aria-label={dateLabel(d.v)} title={`${dateLabel(d.v)}: ${d.n} photos`} onClick={() => set(toggleDate(dates, d.v))}>{chipLabel(d.v)}</button>
+    )
+  }
+  return (
+    <Section id="date" title="Date taken" defaultOpen={false} summary={dates.length ? datesText(dates) : ''}
+      right={dates.length > 0 && <button className="btn ghost tiny" onClick={() => set([])}>clear</button>}>
+      <div className="row wrap" style={{ gap: 4 }}>
+        {years.map(chip)}
+        {undated && chip(undated)}
+        {!days.length && <span className="tiny muted">no dates yet</span>}
+      </div>
+      {open(years).map(y => {
+        const months = dateLevel(days, y.v)
+        return (
+          <div key={y.v} className="col" style={{ gap: 4, paddingLeft: 12 }}>
+            <span className="tiny muted">{y.v}</span>
+            <div className="row wrap" style={{ gap: 4 }}>{months.map(chip)}</div>
+            {open(months).map(m => (
+              <div key={m.v} className="col" style={{ gap: 4, paddingLeft: 12 }}>
+                <span className="tiny muted">{dateLabel(m.v)}</span>
+                <div className="row wrap" style={{ gap: 4 }}>{dateLevel(days, m.v).map(chip)}</div>
+              </div>
+            ))}
+          </div>
+        )
+      })}
+    </Section>
+  )
+}
+
 const picked = (n: number) => (n ? `${n} selected` : '')
 
 export function FilterPanel() {
@@ -135,6 +180,7 @@ export function FilterPanel() {
           })}
         </div>
       </Section>
+      <DateSection />
       <Section id="lens" title="Lens" defaultOpen={false} summary={picked(lenses.length)}
         right={lenses.length > 0 && <button className="btn ghost tiny" onClick={() => s.patchFilters({ lenses: [] })}>clear</button>}>
         <div className="row wrap" style={{ gap: 4 }}>

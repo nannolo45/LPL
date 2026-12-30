@@ -6,6 +6,7 @@ import { RATINGS, toggle } from './Left'
 import { FolderPicker } from './FolderPicker'
 import { RetryImg } from './RetryImg'
 import { useBackLayer } from '../back'
+import { dateLabel } from '../dates'
 
 // Criteria the panel edits itself; anything else carried over from the library is shown as one removable line.
 const OWN = ['names', 'folders', 'subfolders', 'ratings', 'labels', 'label_mode', 'tags', 'tag_mode', 'date_from', 'date_to', 'edited'] as const
@@ -28,6 +29,7 @@ function extras(f: Filters): string[] {
   if (f.cameras?.length) x.push('camera: ' + f.cameras.join(', '))
   if (f.q) x.push(`search “${f.q}”`)
   if (f.month) x.push('month ' + f.month)
+  if (f.dates?.length) x.push('taken: ' + f.dates.map(dateLabel).join(', '))
   if (f.folder) x.push('folder ' + f.folder)
   if (f.tag) x.push('tag ' + f.tag)
   return x
