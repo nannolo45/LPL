@@ -16,6 +16,9 @@
                              refresh <image path> <tab> <version>   (its XMP was changed by an edit in another copy)
                              folder  <folder>        (show this folder in lighttable and the filmstrip)
                              forget  <image path>    (remove it from the darktable library)
+    <bridge>/photos.txt    written by the agent: every photo file it keeps on this PC, one path per line. Each time
+                           darktable starts, the ones missing from the library that is open are imported, so the
+                           series folders are always in lighttable's film roll list (docs/edit-series.md)
     <bridge>/alive         timestamp written every few seconds, so the agent knows the bridge runs
     <bridge>/outbox/<name>.jpg + <name>.done
                            written when you leave an image in darkroom: a rendered preview for LPL
@@ -163,13 +166,44 @@ end
 -- Lighttable must be showing the photo's folder for darktable to open it: darktable enters the darkroom on the
 -- selected (or hovered) image, counts a selection only among the images of the current collection, and refuses
 -- without an error when that gives nothing. So: collect the working copy's folder, select the photo, then switch.
+local function film_rule(folder)
+  local rule = dt.gui.libs.collect.new_rule()
+  rule.mode = "DT_LIB_COLLECT_MODE_AND"
+  rule.item = "DT_COLLECTION_PROP_FILMROLL"
+  rule.data = folder
+  return rule
+end
+
+local function shows_folder(folder)
+  local rules = dt.gui.libs.collect.filter()
+  return #rules == 1 and tostring(rules[1].item) == "DT_COLLECTION_PROP_FILMROLL" and norm(rules[1].data) == norm(folder)
+end
+
+local function version_at_least(major, minor)
+  local a, b = tostring(dt.configuration.version):match("(%d+)%.(%d+)")
+  a, b = tonumber(a) or 0, tonumber(b) or 0
+  return a > major or (a == major and b >= minor)
+end
+
+-- darktable 5.8 treats a collection set by a script as typed in, and then lists only the film roll that matches: the
+-- other series would be missing from the left panel. A collection it goes back to keeps the whole list, so the folder is
+-- set, then the collection from before, and then darktable goes back to the folder. It only does so in lighttable: a
+-- folder set in the darkroom gets its whole list when lighttable comes next.
+local narrowed = nil
 local function collect_folder(folder)
   local ok, err = pcall(function()
-    local rule = dt.gui.libs.collect.new_rule()
-    rule.mode = "DT_LIB_COLLECT_MODE_AND"
-    rule.item = "DT_COLLECTION_PROP_FILMROLL"
-    rule.data = folder
-    dt.gui.libs.collect.filter({ rule })
+    if shows_folder(folder) and narrowed ~= folder then return end
+    narrowed = nil
+    local before = dt.gui.libs.collect.filter()
+    dt.gui.libs.collect.filter({ film_rule(folder) })
+    if not version_at_least(5, 8) then return end
+    if dt.gui.current_view() ~= dt.gui.views.lighttable then narrowed = folder return end
+    if #before == 0 or shows_folder(before[1].data) then before = { film_rule("%") } end
+    pcall(function()
+      dt.gui.libs.collect.filter(before)
+      dt.gui.action("lib/collect/jump back to previous collection", "", "", 1.0)
+    end)
+    if not shows_folder(folder) then dt.gui.libs.collect.filter({ film_rule(folder) }) end
   end)
   if not ok then status("could not show the working folder in lighttable: " .. tostring(err)) end
 end
@@ -336,6 +370,56 @@ local function carry_out()
   end
 end
 
+-- The agent's folders belong in the film roll list of whichever library is open: darktable started from the start menu
+-- opens its own one, not the one a photo was sent to. Once after each start: import the agent's photos this library
+-- lacks, a few at a time so darktable stays usable, and drop entries of photos that have been released since.
+local PHOTOS = BRIDGE .. sep .. "photos.txt"
+local missing = nil  -- paths still to import; nil: not looked yet
+
+local function complete_library()
+  if not missing then
+    local f = io.open(PHOTOS, "rb")
+    if not f then return end  -- an older agent, or one that has not started yet
+    local kept, order = {}, {}
+    for line in f:lines() do
+      line = line:gsub("[\r\n]", "")
+      if line ~= "" then
+        kept[norm(line)] = true
+        table.insert(order, line)
+      end
+    end
+    f:close()
+    local work, here, gone = norm(BRIDGE):gsub("/bridge$", "/work"), {}, {}
+    for i = 1, #dt.films do
+      local film = dt.films[i]
+      local dir = norm(film.path)
+      if dir == work or dir:sub(1, #work + 1) == work .. "/" then
+        for k = 1, #film do
+          local path = film.path .. sep .. film[k].filename
+          if kept[norm(path)] then
+            here[norm(path)] = true
+          elseif film[k] ~= current and (path:find("[\128-\255]") or not file_exists(path)) then
+            -- (Lua may not be able to open a path with accents on Windows: there the agent's list decides alone)
+            table.insert(gone, film[k])
+          end
+        end
+      end
+    end
+    missing = {}
+    for _, path in ipairs(order) do
+      if not here[norm(path)] then table.insert(missing, path) end
+    end
+    for _, img in ipairs(gone) do pcall(function() dt.database.delete(img) end) end  -- from the library only
+    if #missing + #gone > 0 then
+      status(#missing .. " photos to add to this library, " .. #gone .. " released ones removed")
+    end
+  end
+  for _ = 1, math.min(5, #missing) do
+    import(table.remove(missing, 1))
+    if #missing == 0 then status("every series folder is in the film roll list") end
+  end
+end
+
 local busy = false
 local last_tick = 0
 local rearm = nil  -- set by the loop below
@@ -396,7 +480,7 @@ local function tick(from_activity)
   busy = true
   last_tick = now
   write_file(ALIVE, tostring(now))
-  local ok, err = pcall(function() collect(); carry_out() end)
+  local ok, err = pcall(function() collect(); carry_out(); complete_library() end)
   if not ok then status("request failed: " .. tostring(err)) end
   busy = false
 end
@@ -427,6 +511,9 @@ local ok_ev, err_ev = pcall(function()
     if old_view == dt.gui.views.darkroom and current then
       export_done(current)
       current = nil
+    end
+    if new_view == dt.gui.views.lighttable and narrowed then
+      if shows_folder(narrowed) then collect_folder(narrowed) else narrowed = nil end
     end
     tick(true)
   end)
