@@ -66,7 +66,7 @@ function EditButton({ p, ids, version, sendOpen, setSendOpen }: {
   p: Photo; ids: number[]; version?: number; sendOpen: boolean; setSendOpen: (v: boolean) => void
 }) {
   const s = useStore()
-  const list = useListTitle()
+  const list = useListTitle([p.id])
   const t = useEditTarget()
   const [picker, setPicker] = useState(false)
   const target = t.target

@@ -67,6 +67,10 @@ def test_a_photo_of_two_series_lies_in_both(agent, agent_mod):  # noqa: F811
     assert len(lake) == 2 and lake == best and [p.parent for p in agent.opened[-1]] == [W / "Best" / "02"] * 2
     agent.edit(["2"], job([2], ["2026", "Trip"]))  # one photo opened again gets no new copy
     assert not (W / "2026").exists()
+    one = job([2], ["Solo"])
+    one["payload"]["in_series"] = True  # but one photo sent from a series does
+    agent.edit(["2"], one)
+    assert agent.opened[-1][0].parent == W / "Solo" and (W / "Lake" / agent.opened[-1][0].name).is_file()
     agent.edit(["2"], job([2], ["Best", "02"]))
     assert agent.opened[-1][0].parent == W / "Best" / "02"
 

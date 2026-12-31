@@ -24,6 +24,31 @@ export function nestedName(t: Target | null | undefined, series: SeriesInfo[], f
   return nestJoin(t.kind === 'folder' ? folderPath(folders, t.id) : seriesParts(series, folders, t.id))
 }
 
+/** Where photos sent from the open series or folder are filed: the folder of the series they are in. sids: the series each
+ *  photo is in, on a folder's board or strip; photos of several series: the names those share. */
+export function placeOfPhotos(sids: (number | null | undefined)[], target: Target | null, series: SeriesInfo[], folders: SeriesFolder[]): string {
+  const here = nestedName(target, series, folders)
+  if (target?.kind !== 'folder') return here
+  const places = [...new Set(sids)].map(id => seriesParts(series, folders, id)).filter(p => p.length)
+  const common: string[] = []
+  for (let i = 0; places.length && i < places[0].length && places.every(p => p[i] === places[0][i]); i++) common.push(places[0][i])
+  return nestJoin(common) || here
+}
+
+/** Does this place lie in LPL's series (and not in the library's folders)? Told to the PC agent as `in_series`: a photo
+ *  sent from a series always gets its place in the series' folder, also when it is on the PC already. */
+export function inSeries(place: unknown, series: SeriesInfo[], folders: SeriesFolder[]): boolean {
+  const top = Array.isArray(place) ? place[0] : undefined
+  const same = (name: string) => placeNames(name)[0] === top
+  return top != null && (series.some(x => x.folder_id == null && same(x.name)) || folders.some(f => f.parent_id == null && same(f.name)))
+}
+
+/** The open board or strip says where photos sent from it are filed, for the buttons outside it (the inspector, the E key). */
+type PlaceOf = (ids: number[]) => string
+let openPlace: PlaceOf | null = null
+export function setOpenPlace(f: PlaceOf): () => void { openPlace = f; return () => { if (openPlace === f) openPlace = null } }
+export const openPlaceOf = (ids: number[]): string | null => openPlace?.(ids) || null
+
 /** One row of a strip's tree, top to bottom (StripData.tree for a folder, .ftree for a series with nested frames). */
 export type TreeRow = { depth: number; folder?: number; series?: number; frame?: number; lane?: string }
 const isHeading = (r: TreeRow) => r.folder != null || r.frame != null

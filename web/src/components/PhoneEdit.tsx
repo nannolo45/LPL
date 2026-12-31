@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect, useRef, useState } from 'react'
-import { nestedName } from '../stripedit'
+import { nestedName, openPlaceOf } from '../stripedit'
 import { useStore } from '../store'
 import { inShell, isAndroidBrowser, phoneEditLink } from '../devices'
 
 /** The current list's name for the phone app: the series, the folder or the tag it shows. */
-export function useListTitle(): { series: number | null; title: string | null; place: string | null } {
-  return listTitleOf(useStore())
+export function useListTitle(ids: number[] = []): { series: number | null; title: string | null; place: string | null } {
+  return listTitleOf(useStore(), ids)
 }
-export function listTitleOf(s: ReturnType<typeof useStore>): { series: number | null; title: string | null; place: string | null } {
+export function listTitleOf(s: ReturnType<typeof useStore>, ids: number[] = []): { series: number | null; title: string | null; place: string | null } {
+  if (s.view === 'board') { const t = openPlaceOf(ids); if (t) return { series: null, title: t, place: t } }  // the Series view: not the Library's filters
   const sid = s.filters.series ?? null
   // the full nested name ("Grecia/Atene/02"), as everywhere a series is sent to darktable (docs/strip-edit-nest.md)
   // `place` (R21): where the photos are sent from: the series, series folder or library folder; a tag is a list, not a place

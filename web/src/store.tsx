@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { editPayload, nestedName } from './stripedit'
+import { editPayload, inSeries, nestedName, openPlaceOf } from './stripedit'
 import { Agent, api, COPY, Filters, Photo, pidOf, SeriesFolder, SeriesInfo, SortLevel, Tag } from './api'
 import { keysOf } from './shortcuts'
 import { agentLabel, lastEditDevice, needsDeviceChoice } from './devices'
@@ -318,7 +318,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
-  const contextPlace = (): string | null => {
+  const contextPlace = (ids: number[]): string | null => {
+    if (view === 'board') return openPlaceOf(ids)  // the Series view: not the filters, which are the Library's
     const f = filters
     if (f.series != null) return nestedName({ kind: 'series', id: f.series }, series, seriesFolders) || null
     if (f.series_folder != null) return nestedName({ kind: 'folder', id: f.series_folder }, series, seriesFolders) || null
@@ -326,11 +327,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return null
   }
 
+  const seriesPayload = (...a: Parameters<typeof editPayload>) => {
+    const p = editPayload(...a)
+    return inSeries(p.place, series, seriesFolders) ? { ...p, in_series: true } : p
+  }
+
   const editInDarktable = useCallback(async (ids: number[], version?: number, title?: string | null) => {
     if (!ids.length) return
     // R21: sent from the open series, strip, folder or library folder when the button did not say where from
-    title = title ?? contextPlace()
-    const payload = editPayload(ids, version, title)
+    title = title ?? contextPlace(ids)
+    const payload = seriesPayload(ids, version, title)
     try {
       if (status?.mode === 'local') {
         const r = await api.job('edit', payload)
@@ -344,7 +350,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       toast(ag && ag.online ? `Sending ${ids.length} photo${ids.length > 1 ? 's' : ''} to darktable on ${agentLabel(ag, agents)}…`
         : 'Queued. It opens in darktable as soon as your PC agent is online.')
     } catch (e: any) { toast(e.message || String(e)) }
-  }, [agents, toast, status, filters, series, seriesFolders])
+  }, [agents, toast, status, view, filters, series, seriesFolders])
 
   const editOn = useCallback(async (ids: number[], agentId: string, version: number | undefined = pickVer.current, title: string | null | undefined = pickTitle.current, place?: string | null) => {
     setDevicePick(null)
@@ -353,14 +359,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     try {
       localStorage.setItem('lpl.editDevice', agentId)
       // R21: a button that named no place sends from where the list is (as editInDarktable does); `place` null = none (a tag list)
-      if (title == null && place === undefined) title = contextPlace()
-      await api.job('edit', editPayload(ids, version, title, place), agentId)
+      if (title == null && place === undefined) title = contextPlace(ids)
+      await api.job('edit', seriesPayload(ids, version, title, place), agentId)
       const ag = agents.find(a => a.id === agentId)
       const name = ag ? agentLabel(ag, agents) : agentId
       toast(ag && ag.online ? `Sending ${ids.length} photo${ids.length > 1 ? 's' : ''} to darktable on ${name}…`
         : `Queued. It opens in darktable as soon as ${name} is online.`)
     } catch (e: any) { toast(e.message || String(e)) }
-  }, [agents, toast, filters, series, seriesFolders])
+  }, [agents, toast, view, filters, series, seriesFolders])
 
   const editNow = useCallback(async (ids: number[], title: string | null) => {
     if (!ids.length) return

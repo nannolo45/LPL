@@ -2,7 +2,7 @@
 // Tests for "Edit in darktable" from the Strip (src/stripedit.ts, docs/strip-edit-nest.md): npm test.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { editPayload, headingsAbove, idsOfLanes, nestedName, nestJoin, seriesParts, stripHandoff, underHeading } from '../src/stripedit.ts'
+import { editPayload, headingsAbove, idsOfLanes, nestedName, inSeries, nestJoin, openPlaceOf, placeOfPhotos, seriesParts, setOpenPlace, stripHandoff, underHeading } from '../src/stripedit.ts'
 
 const S = (id: number, name: string, folder_id: number | null = null) => ({ id, name, count: 0, covers: [], folder_id, pos: null }) as any
 const F = (id: number, name: string, parent_id: number | null = null) => ({ id, name, pos: null, linked: true, count: 0, series_count: 0, parent_id }) as any
@@ -78,4 +78,16 @@ test('P9e: series Grecia > frame Athens > nested Bnw > strip 02 sends exactly Gr
   const title = nestJoin([...seriesParts(series2, folders2, 20), ...above, '02'])
   assert.equal(title, 'Grecia/Athens/Bnw/02')
   assert.deepEqual(editPayload([1, 2], undefined, title).place, ['Grecia', 'Athens', 'Bnw', '02'])
+})
+
+test('photos sent from the series view are filed under their series', () => {
+  assert.equal(placeOfPhotos([], { kind: 'series', id: 14 }, series, folders), 'Alone')
+  assert.equal(placeOfPhotos([12], { kind: 'folder', id: 1 }, series, folders), 'Grecia/Atene/02')
+  assert.equal(placeOfPhotos([12, 10], { kind: 'folder', id: 1 }, series, folders), 'Grecia')
+  assert.equal(placeOfPhotos([null], { kind: 'folder', id: 1 }, series, folders), 'Grecia')
+  assert.ok(inSeries(['Grecia', 'Atene', '02'], series, folders) && inSeries(['Alone'], series, folders))
+  assert.ok(!inSeries(['2026', '2026-11-28_Trip'], series, folders) && !inSeries(undefined, series, folders))
+  const off = setOpenPlace(() => 'Alone')
+  assert.equal(openPlaceOf([1]), 'Alone')
+  off(); assert.equal(openPlaceOf([1]), null)
 })

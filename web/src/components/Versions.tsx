@@ -37,7 +37,7 @@ export const VersionBadge = ({ p }: { p: Pick<Photo, 'versions'> }) =>
 export function VersionsStrip({ p, list, n }: { p: Photo; list: VersionInfo[]; n: number }) {
   const s = useStore()
   const [node, ask] = useAsk()
-  const { series, title: listTitle, place: listPlace } = useListTitle()
+  const { series, title: listTitle, place: listPlace } = useListTitle([p.id])
   const cur = list.find(v => v.n === n) || list[0]
   const refresh = async () => { const r = await api.get([p.id]); s.mergePhotos(r.items); bumpVersions() }
   const fail = (e: any) => s.toast(e?.message || String(e))

@@ -42,7 +42,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 from queue import Empty, Queue
 
-VERSION = "0.5.2"  # 0.5.2 (31 Dec 2026): a photo of two series lies in both folders, its edits kept the same in all copies; 0.5.1 (31 Dec 2026): updates also with an expired certificate in Windows' store; setup: hosting switched off goes back to the NAS; 0.5.0 (31 Dec 2026): photos sent from a series lie together in a folder named after it (docs/edit-series.md); 0.4.0 (22 Dec 2026): updates itself and the darktable script (docs/agent-self-update.md); 0.3.4 (21 Dec 2026): darktable updated in place (5.8) is seen without restarting the agent; 0.3.3 (19 Dec 2026): a crash in a console window is shown and held, and logged; 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
+VERSION = "0.5.3"  # 0.5.3 (31 Dec 2026): also a single photo sent from a series gets its place in the series' folder; 0.5.2 (31 Dec 2026): a photo of two series lies in both folders, its edits kept the same in all copies; 0.5.1 (31 Dec 2026): updates also with an expired certificate in Windows' store; setup: hosting switched off goes back to the NAS; 0.5.0 (31 Dec 2026): photos sent from a series lie together in a folder named after it (docs/edit-series.md); 0.4.0 (22 Dec 2026): updates itself and the darktable script (docs/agent-self-update.md); 0.3.4 (21 Dec 2026): darktable updated in place (5.8) is seen without restarting the agent; 0.3.3 (19 Dec 2026): a crash in a console window is shown and held, and logged; 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
 # What this agent can do beyond the first protocol, announced in every heartbeat (docs/devices-stop-estimate.md):
 # batch = reports how far each edit job is; cancel = stops a job or leaves out photos when the heartbeat answer
 # says so; open = honours "open": false in an edit job (copy the photos, do not open darktable);
@@ -2924,7 +2924,11 @@ class Agent:
             if b:
                 b["state"] = "running"
         want_open = (job.get("payload") or {}).get("open", True) is not False if job else True
-        folder = place_folder(((job or {}).get("payload") or {}).get("place"))
+        payload = (job or {}).get("payload") or {}
+        folder = place_folder(payload.get("place"))
+        # photos sent from a series, or several together, lie in the folder of where they were sent from; one photo opened
+        # again from a library folder gets no new copy
+        add = folder != WORK and (len(ids) > 1 or bool(payload.get("in_series")))
         opened = []
         for pid in ids:
             if jid is not None and jid in self.cancel_jobs:
@@ -2938,8 +2942,7 @@ class Agent:
                 self.mirror(str(pid))
             if it and Path(it["local_path"]).is_file() and it.get("status") != "downloading" and not copy_failed(it):
                 self.refresh_versions(str(pid), it)
-                # several photos sent together lie together; one photo opened again gets no new copy
-                opened.append(self.place_for(str(pid), it, folder, folder != WORK and len(ids) > 1))
+                opened.append(self.place_for(str(pid), it, folder, add))
                 self._mark(b, "present", pid)
                 continue
             try:
