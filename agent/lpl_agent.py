@@ -42,7 +42,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 from queue import Empty, Queue
 
-VERSION = "0.5.3"  # 0.5.3 (31 Dec 2026): also a single photo sent from a series gets its place in the series' folder; 0.5.2 (31 Dec 2026): a photo of two series lies in both folders, its edits kept the same in all copies; 0.5.1 (31 Dec 2026): updates also with an expired certificate in Windows' store; setup: hosting switched off goes back to the NAS; 0.5.0 (31 Dec 2026): photos sent from a series lie together in a folder named after it (docs/edit-series.md); 0.4.0 (22 Dec 2026): updates itself and the darktable script (docs/agent-self-update.md); 0.3.4 (21 Dec 2026): darktable updated in place (5.8) is seen without restarting the agent; 0.3.3 (19 Dec 2026): a crash in a console window is shown and held, and logged; 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
+VERSION = "0.5.4"  # 0.5.4 (31 Dec 2026): in touch with LPL only while darktable is open (docs/only-with-darktable.md); 0.5.3 (31 Dec 2026): also a single photo sent from a series gets its place in the series' folder; 0.5.2 (31 Dec 2026): a photo of two series lies in both folders, its edits kept the same in all copies; 0.5.1 (31 Dec 2026): updates also with an expired certificate in Windows' store; setup: hosting switched off goes back to the NAS; 0.5.0 (31 Dec 2026): photos sent from a series lie together in a folder named after it (docs/edit-series.md); 0.4.0 (22 Dec 2026): updates itself and the darktable script (docs/agent-self-update.md); 0.3.4 (21 Dec 2026): darktable updated in place (5.8) is seen without restarting the agent; 0.3.3 (19 Dec 2026): a crash in a console window is shown and held, and logged; 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
 # What this agent can do beyond the first protocol, announced in every heartbeat (docs/devices-stop-estimate.md):
 # batch = reports how far each edit job is; cancel = stops a job or leaves out photos when the heartbeat answer
 # says so; open = honours "open": false in an edit job (copy the photos, do not open darktable);
@@ -128,6 +128,7 @@ def load_config() -> dict:
     cfg.setdefault("library", "dedicated")   # dedicated | memory
     cfg.setdefault("auto_sync_seconds", 8)
     cfg.setdefault("poll_seconds", 2)
+    cfg.setdefault("only_with_darktable", True)  # in touch with LPL only while darktable is open (docs/only-with-darktable.md)
     cfg.setdefault("local_library", True)   # this PC's own library (works without the NAS), at http://localhost:<local_port>
     cfg.setdefault("local_port", 8090)
     # "Host my library for my other devices" (no NAS: this PC serves its own folders; docs/host-from-pc.md)
@@ -2228,6 +2229,10 @@ class Updater:
             self._failed(e)
 
 
+class OutOfTouch(Exception):
+    """darktable is closed: no heartbeat this round (Agent.in_touch)."""
+
+
 class Agent:
     def __init__(self, cfg: dict):
         self.cfg = cfg
@@ -2248,6 +2253,8 @@ class Agent:
         self.renderer = Renderer(self)  # previews that show the edit (darktable-cli)
         self.render_seen = set()        # render jobs this run has taken
         self.updater = Updater(self)
+        self.touching = False           # in_touch(): what it said last, and when darktable was seen opening and closing
+        self.dt_opened = self.dt_closed = None
         refresh_bridge(cfg)             # a newer darktable bridge came with this agent: put it in      # R19: darktable's LUT folder
         for d in (WORK, BRIDGE / "outbox"):
             d.mkdir(parents=True, exist_ok=True)
@@ -3362,6 +3369,40 @@ class Agent:
         tr = sys.modules.get("lpl.transfer")
         return not (tr and tr.state.get("running"))
 
+    CLOSE_WAIT = 20   # seconds in touch after darktable closed: its last XMPs are sent after auto_sync_seconds
+    OPEN_WAIT = 30    # seconds an opened darktable gets to start the bridge before photos are taken in without it
+
+    def in_touch(self) -> bool:
+        """Is this PC to be in touch with LPL now? Only while darktable is open, and after that until what was under way
+        is finished: the last edits, copies, renders, a shared update that waited for darktable to close. A PC that hosts
+        its library always is."""
+        if self.cfg.get("host") or not self.cfg.get("only_with_darktable", True):
+            return True
+        now = time.time()
+        if darktable_running():
+            self.dt_closed = None
+            self.dt_opened = self.dt_opened or now
+            if not self.touching and (bridge_alive() or now - self.dt_opened >= self.OPEN_WAIT):
+                self.touching = True
+                log.info("darktable is open: in touch with LPL")
+            return self.touching
+        self.dt_opened = None
+        self.dt_closed = self.dt_closed or now
+        was, self.touching = self.touching, self.unfinished() or (self.touching and now - self.dt_closed < self.CLOSE_WAIT)
+        if was and not self.touching:
+            log.info("darktable is closed and everything is sent: out of touch with LPL until it is opened again")
+        return self.touching
+
+    def unfinished(self) -> bool:
+        """Something LPL still has to hear or send before this PC goes quiet."""
+        with self.lock:
+            if self.jobs.unfinished_tasks or self.batches or self.shared.data.get("job"):
+                return True
+            auto = self.cfg.get("auto_sync_seconds", 8) > 0  # switched off: edits wait for the user, not for us
+            if any(it.get("step") or (auto and it.get("status") in ("dirty", "syncing")) for it in self.items.values()):
+                return True
+        return bool(self.renderer.waiting or (self.luts.running and self.luts.running.is_alive()))
+
     def run(self, once=False):
         self.recover()
         threading.Thread(target=self.worker, daemon=True).start()
@@ -3373,7 +3414,10 @@ class Agent:
         log.info("agent %s (%s) talking to %s", self.cfg["name"], self.cfg["id"], self.srv.base)
         backoff = self.cfg.get("poll_seconds", 2)
         while not self.quit.is_set():
+            touch = once or self.in_touch()
             try:
+                if not touch:
+                    raise OutOfTouch()
                 r = self.srv.json("POST", "/api/agents/heartbeat", self.heartbeat_body(), timeout=15)
                 self.take(r)
                 self.confirm_ended()
@@ -3381,6 +3425,8 @@ class Agent:
                 backoff = self.cfg.get("poll_seconds", 2)
                 if self.message.startswith("Server unreachable"):
                     self.message = ""
+            except OutOfTouch:
+                backoff = self.cfg.get("poll_seconds", 2)
             except urllib.error.HTTPError as e:
                 if e.code == 401 and self.cfg.get("token"):
                     self.key_refused()
@@ -3396,17 +3442,18 @@ class Agent:
                 self.watch()
             except Exception:
                 log.exception("watch failed")
-            try:
-                first_shared = getattr(self, "_shared_started", False) is False and self.shared.active()
-                self.shared.tick(force=first_shared)
-                if first_shared:
-                    self._shared_started = True
-            except Exception as e:
-                log.warning("shared styles and presets: %s", e)
-            try:
-                self.luts.tick()
-            except Exception as e:
-                log.warning("LUT folder: %s", e)
+            if touch:
+                try:
+                    first_shared = getattr(self, "_shared_started", False) is False and self.shared.active()
+                    self.shared.tick(force=first_shared)
+                    if first_shared:
+                        self._shared_started = True
+                except Exception as e:
+                    log.warning("shared styles and presets: %s", e)
+                try:
+                    self.luts.tick()
+                except Exception as e:
+                    log.warning("LUT folder: %s", e)
             if not once:
                 try:
                     self.updater.confirm()
