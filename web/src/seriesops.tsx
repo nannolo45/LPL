@@ -7,6 +7,10 @@ import { DEFAULTS, useStore } from './store'
 import { DownloadKind, downloadSeries, FullDevice, fullBlocked, fullDevices, seriesDownloadLabel } from './download'
 import { useAsk } from './components/Ask'
 import { keyOf } from './seriesnav'
+import { nestedName } from './stripedit'
+import { agentLabel, editTargets, isPhoneAgent, lastEditDevice } from './devices'
+import { EditIcon } from './components/EditIcon'
+import { DeviceSheet, Handoff, useEditTarget } from './components/DeviceSheet'
 import { MiroImport } from './components/MiroImport'
 
 // lane and frame colours (the board's frame colours, in the order new series get them)
@@ -138,6 +142,38 @@ export function useSeriesOps() {
       { label: seriesDownloadLabel('original'), disabled: !n, onClick: () => { download(getIds, name, 'original') } },
     ]
   }
+  /** "Edit whole series in darktable" (docs/edit-series.md): every photo of the series or folder in its order, filed on
+   *  the device in a folder with its name. On the phone the device sheet comes first, as for a strip. */
+  const [editReq, setEditReq] = useState<Handoff | null>(null)
+  const et = useEditTarget(true)
+  const editWhole = async (t: Target, agentId?: string) => {
+    try {
+      const ids = await seriesIds(t), title = nestedName(t, s.series, s.seriesFolders)
+      if (!ids.length) { s.toast('No photos to edit'); return }
+      if (s.isMobile && !s.isLocal) setEditReq({ ids, start: ids[0], series: t.kind === 'series' ? t.id : null, title })
+      else if (agentId) await s.editOn(ids, agentId, undefined, title)
+      else await s.editNow(ids, title)
+    } catch (e) { fail(e) }
+  }
+  const editItem = (t: Target, n: number): MenuItem =>
+    ({ label: `Edit the whole ${t.kind === 'folder' ? 'folder' : 'series'} in darktable (${photosN(n)})`, disabled: !n, onClick: () => { editWhole(t) } })
+  /** the header's button: one click to the device used last, ▾ for another one */
+  const editButton = (t: Target, n: number) => {
+    const devs = s.isLocal ? [] : editTargets(s.agents), last = lastEditDevice(devs)
+    const what = `Edit the whole ${t.kind === 'folder' ? 'folder' : 'series'} in darktable`
+    return (
+      <span className="sv-edit">
+        <button type="button" className="btn" disabled={!n} onClick={() => { editWhole(t) }}
+          title={`${what}${last ? ` on ${agentLabel(last, s.agents)}` : ''}: its ${photosN(n)} together in one folder`}>
+          <EditIcon /><span>Edit {t.kind === 'folder' ? 'folder' : 'series'}</span>
+        </button>
+        {devs.length > 1 && n > 0 && <MenuButton label={`${what} on another device`} className="btn sv-edit-pick" items={devs.map(a => (
+          { label: `On ${agentLabel(a, s.agents)}${a.online ? '' : isPhoneAgent(a) ? ' (app not open)' : ' (offline)'}`, onClick: () => { editWhole(t, a.id) } }))}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+        </MenuButton>}
+      </span>
+    )
+  }
   const photosN = (n: number) => `${n} photo${n === 1 ? '' : 's'}`
   /** "Download the whole series (31 photos)…" for a series or a folder of series */
   const downloadItem = (t: Target, name: string, n: number): MenuItem =>
@@ -152,8 +188,9 @@ export function useSeriesOps() {
   const importMiro = () => setMiro(true)
   const node = <>{askNode}{miro && <MiroImport onClose={() => setMiro(false)} onDone={id => {
     setMiro(false); done(); open({ kind: 'series', id }); s.toast('Made the series from the Miro board')
-  }} />}</>
-  return { node, ask, open, download, downloadItem, downloadCardItems, downloadIdsItem, importMiro, newSeries, newFolder, moveFolder, renameSeries, renameFolder, deleteSeries, deleteFolder, moveSeries, colorSeries, done, fail }
+  }} />}{et.status}{editReq && <DeviceSheet current={et.target} send={false} onClose={() => setEditReq(null)}
+    onPick={key => { et.choose(key); et.edit(key, editReq); setEditReq(null) }} />}</>
+  return { node, editItem, editButton, ask, open, download, downloadItem, downloadCardItems, downloadIdsItem, importMiro, newSeries, newFolder, moveFolder, renameSeries, renameFolder, deleteSeries, deleteFolder, moveSeries, colorSeries, done, fail }
 }
 export type SeriesOps = ReturnType<typeof useSeriesOps>
 

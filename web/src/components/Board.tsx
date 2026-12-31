@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api, BoardArrow, BoardData, BoardEnd, BoardNote, BoardShape, Frame, GroupInfo, LaneInfo, Photo, Target, thumbUrl } from '../api'
 import { useStore } from '../store'
 import { keyOf, num2 } from '../seriesnav'
+import { nestedName } from '../stripedit'
 import { bumpSeries, seriesRev, takePendingFrame, takePendingUndo, useSeriesRev } from '../seriesops'
 import { isCutFrame, pasteText, setClip, useBoardClip } from '../boardclip'
 import { useAsk } from './Ask'
@@ -1039,12 +1040,14 @@ export function BoardView({ target, active = true, onInfo, find, onFind, scope, 
     } finally { setPasting(false) }
   }
   const selPhotosHere = s.sel.filter(id => byPhoto.has(id))
+  // where photos sent from this board are filed on the device (else it was whatever the Library last showed)
+  const place = nestedName(target, s.series, s.seriesFolders) || name
   const photoDouble = (id: number) => {
     const g = gesture('board.photo.double', s.isMobile)
     if (g === 'nothing') return
     if (g === 'add') { if (!s.sel.includes(id)) s.setSel([...s.sel, id]); return }
     const how = g === 'open' ? opt.boardPhotoDouble : g
-    if (how === 'darktable') { s.editInDarktable([id]); return }
+    if (how === 'darktable') { s.editInDarktable([id], undefined, place); return }
     const list = [...order, ...shown.filter(it => !pos.has(it.id))].filter(it => matches(match, it.id))
     const k = list.findIndex(it => it.id === id)
     if ((how === 'fullscreen' || s.isMobile) && k >= 0) s.setFullscreen({ list, index: k })  // the phone has no large view
@@ -1297,7 +1300,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind, scope, 
                     const k = list.findIndex(it => it.id === selectionIds(list.map(it => it.id), selPhotosHere)[0])
                     return k >= 0 ? <button className="btn" title="Or double-tap a photo" onClick={() => s.setFullscreen({ list, index: k })}>View full screen</button> : null
                   })()}
-                  {selPhotosHere.length > 0 && <button className="btn" onClick={() => s.editInDarktable(selPhotosHere)}>Edit in darktable</button>}
+                  {selPhotosHere.length > 0 && <button className="btn" onClick={() => s.editInDarktable(selPhotosHere, undefined, place)}>Edit in darktable</button>}
                   {selPhotosHere.length > 0 && s.isMobile && (() => {  // the selected photos in the board's own order (as the full screen view pages through it)
                     const ids = selectionIds([...order, ...shown.filter(it => !pos.has(it.id))].filter(it => matches(match, it.id)).map(it => it.id), selPhotosHere)
                     return <EditOnPhone ids={ids} start={ids[0]} series={isFolder ? null : sid} className="btn" />
@@ -1329,7 +1332,7 @@ export function BoardView({ target, active = true, onInfo, find, onFind, scope, 
                 s.setSel(add ? (selSet.has(it.id) ? s.sel.filter(x => x !== it.id) : [...s.sel, it.id]) : [it.id]); if (!add) setSelShapes([])
                 const r = itemRect(it); showRect({ x: r.x - 150, y: r.y - 100, w: 450, h: 305 }, zoomRef.current)
               }}
-              onEditAll={() => s.editInDarktable(order.map(i => i.id))} canEditAll={order.length > 0} />}
+              onEditAll={() => s.editNow(order.map(i => i.id), place)} canEditAll={order.length > 0} />}
       {askNode}
       {findNote && <MiroFind noteKey={findNote} target={target} onClose={() => setFindNote(null)} onPlaced={() => { setFindNote(null); window.clearTimeout(shapesTimer.current); shapesDirty.current = false; bumpSeries(); s.reloadTags() }} />}
     </>

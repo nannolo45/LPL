@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { editPayload, nestedName } from './stripedit'
 import { Agent, api, COPY, Filters, Photo, pidOf, SeriesFolder, SeriesInfo, SortLevel, Tag } from './api'
 import { keysOf } from './shortcuts'
-import { agentLabel, needsDeviceChoice } from './devices'
+import { agentLabel, lastEditDevice, needsDeviceChoice } from './devices'
 import { closeTabsIn, reopenTabsIn, type ClosedTabs } from './phonetabs'
 import { metaWhat, undoMetaCalls } from './metaundo'
 
@@ -76,6 +76,8 @@ export interface Store {
   editInDarktable: (ids: number[], version?: number, title?: string | null) => Promise<void>
   /** "Edit in darktable" with several devices: the photos waiting for the user to pick a device, and sending them to one. */
   devicePick: number[] | null; closeDevicePick: () => void
+  /** One click: straight to the device used last on this browser; asks only when there is none yet. */
+  editNow: (ids: number[], title: string | null) => Promise<void>
   editOn: (ids: number[], agentId: string, version?: number, title?: string | null, place?: string | null) => Promise<void>
   /** act: a button in the toast (e.g. Undo); the toast then stays a little longer */
   toast: (m: string, act?: ToastAct) => void; toastMsg: string; toastAct: ToastAct | null
@@ -360,6 +362,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch (e: any) { toast(e.message || String(e)) }
   }, [agents, toast, filters, series, seriesFolders])
 
+  const editNow = useCallback(async (ids: number[], title: string | null) => {
+    if (!ids.length) return
+    const last = status?.mode === 'local' ? null : lastEditDevice(agents)
+    await (last ? editOn(ids, last.id, undefined, title) : editInDarktable(ids, undefined, title))
+  }, [agents, status, editOn, editInDarktable])
+
   const reveal = useCallback((pid: number) => {
     api.photo(pid).then(p => {
       revealRef.current = pid
@@ -473,7 +481,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     isMobile, showPhotos, tabs, activeTab, switchTab, newTab, closeTab, closeTabs, reopenTabs, renameTab, moveTab, liveTab, view, setView, sort, setSort, group, setGroup, gran, setGran, filters, patchFilters, clearFilters,
     thumb, setThumb, seed, reshuffle: () => setSeed(s => s + 1), items, total, loading, loadMore, reload, itemsKey,
     sel, setSel, clickSelect, selPhotos, selectAll, mergePhotos, meta, tags, reloadTags, facets, hidePhotos, series, reloadSeries, seriesFolders,
-    agents, status, isLocal: status?.mode === 'local', sendIds, setSendIds, editInDarktable, devicePick, closeDevicePick: () => setDevicePick(null), editOn, toast, toastMsg, toastAct,
+    agents, status, isLocal: status?.mode === 'local', sendIds, setSendIds, editInDarktable, editNow, devicePick, closeDevicePick: () => setDevicePick(null), editOn, toast, toastMsg, toastAct,
     libUndo: () => libStep('undo'), libRedo: () => libStep('redo'), libCanUndo: libRev >= 0 && libHist.current.undo.length > 0, libCanRedo: libHist.current.redo.length > 0, viewer, setViewer, boardSeries, setBoardSeries,
     reveal, revealId, clearReveal: () => setRevealId(null), fullscreen, setFullscreen,
   }

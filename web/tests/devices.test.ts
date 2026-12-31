@@ -2,7 +2,7 @@
 // Tests for src/devices.ts with Node's own test runner, no extra packages: npm test (Node 22.6 or newer).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { agentLabel, defaultAgent, devicePills, inShell, isAndroidBrowser, needsDeviceChoice, parseDeepLink, phoneEditLink, photoWhere, selectionIds } from '../src/devices.ts'
+import { agentLabel, defaultAgent, devicePills, inShell, isAndroidBrowser, lastEditDevice, needsDeviceChoice, parseDeepLink, phoneEditLink, photoWhere, selectionIds } from '../src/devices.ts'
 
 const origin = 'http://192.0.2.10:8080'  // documentation address (RFC 5737)
 const tail = '#Intent;scheme=lpldt;package=app.dtandroid;S.browser_fallback_url=http%3A%2F%2F192.0.2.10%3A8080%2Fandroid-app.html;end'
@@ -165,4 +165,12 @@ test('P9e: the link carries the place of a list, none for a tag list, and the ex
   assert.ok(tag.includes('&title=places%7CPortugal') && !tag.includes('place='))
   assert.ok(phoneEditLink({ origin, ids: [1], start: 1, place: '2026/2026-11-28_Safelight' }).includes('&place=2026%2F2026-11-28_Safelight'))
   assert.ok(!phoneEditLink({ origin, ids: [1], start: 1 }).includes('place='))
+})
+
+test('edit series: straight to the device used last, never to a guess', () => {
+  const agents = [{ id: 'pc', os: 'windows' }, { id: 'nas', os: 'nas' }, { id: 'ph', os: 'android' }]
+  assert.equal(lastEditDevice(agents, 'ph')?.id, 'ph')
+  assert.equal(lastEditDevice(agents, null), null)
+  assert.equal(lastEditDevice(agents, 'gone'), null)
+  assert.equal(lastEditDevice(agents, 'nas'), null)
 })
