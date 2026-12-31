@@ -28,3 +28,5 @@ back and that build is not tried again. LPL's Devices tab says so, under the PC'
   checksums catch broken downloads, not a taken-over GitHub account.
 - State: `update.json` and `update/` in the agent's data folder. Code: "updating itself" in `lpl_agent.py`,
   "swapping itself" in `lpl_bridge.lua`, `agent/make-update.py`. Tests: `test_agent_update.py`, `test_bridge_lua.py`.
+- 0.5.1: an expired certificate in Windows' own store no longer stops updates ("CERTIFICATE_VERIFY_FAILED"): the agent
+  tries again with the certificates it brings (certifi). Agents before that need one more manual install on such a PC.
