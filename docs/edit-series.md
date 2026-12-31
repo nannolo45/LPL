@@ -24,5 +24,14 @@ Hidden photos are left out. Photos sent from the board now carry the series as t
   changing the collection before that crashed 5.4.
 - Folders that become empty are removed.
 
+**In darktable's film roll list** (agent 0.5.5): every series folder is in lighttable's left panel, also later.
+
+- darktable keeps film rolls per library. Opened from the start menu it uses its own library, not the one a photo was sent
+  to, so folders sent earlier were missing. The agent now writes every photo file it keeps to `bridge/photos.txt`; once
+  after each start of darktable the bridge imports the ones the open library lacks (five at a time) and drops entries of
+  photos released since. This begins about 20 seconds after darktable opens, and needs the mouse to move over its window.
+- darktable 5.8 lists only the matching film roll when a script sets the collection. `collect_folder` therefore sets the
+  folder, then the collection from before, and lets darktable "jump back" to the folder: the list stays whole.
+
 **Not covered**: a PC's own library (local and host mode) opens photos where they are, so a series stays spread over
 its folders there.

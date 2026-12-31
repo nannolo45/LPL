@@ -42,7 +42,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 from queue import Empty, Queue
 
-VERSION = "0.5.4"  # 0.5.4 (31 Dec 2026): in touch with LPL only while darktable is open (docs/only-with-darktable.md); 0.5.3 (31 Dec 2026): also a single photo sent from a series gets its place in the series' folder; 0.5.2 (31 Dec 2026): a photo of two series lies in both folders, its edits kept the same in all copies; 0.5.1 (31 Dec 2026): updates also with an expired certificate in Windows' store; setup: hosting switched off goes back to the NAS; 0.5.0 (31 Dec 2026): photos sent from a series lie together in a folder named after it (docs/edit-series.md); 0.4.0 (22 Dec 2026): updates itself and the darktable script (docs/agent-self-update.md); 0.3.4 (21 Dec 2026): darktable updated in place (5.8) is seen without restarting the agent; 0.3.3 (19 Dec 2026): a crash in a console window is shown and held, and logged; 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
+VERSION = "0.5.5"  # 0.5.5 (31 Dec 2026): every series folder is in darktable's film roll list, whichever library is open; 0.5.4 (31 Dec 2026): in touch with LPL only while darktable is open (docs/only-with-darktable.md); 0.5.3 (31 Dec 2026): also a single photo sent from a series gets its place in the series' folder; 0.5.2 (31 Dec 2026): a photo of two series lies in both folders, its edits kept the same in all copies; 0.5.1 (31 Dec 2026): updates also with an expired certificate in Windows' store; setup: hosting switched off goes back to the NAS; 0.5.0 (31 Dec 2026): photos sent from a series lie together in a folder named after it (docs/edit-series.md); 0.4.0 (22 Dec 2026): updates itself and the darktable script (docs/agent-self-update.md); 0.3.4 (21 Dec 2026): darktable updated in place (5.8) is seen without restarting the agent; 0.3.3 (19 Dec 2026): a crash in a console window is shown and held, and logged; 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
 # What this agent can do beyond the first protocol, announced in every heartbeat (docs/devices-stop-estimate.md):
 # batch = reports how far each edit job is; cancel = stops a job or leaves out photos when the heartbeat answer
 # says so; open = honours "open": false in an edit job (copy the photos, do not open darktable);
@@ -2270,6 +2270,7 @@ class Agent:
             if to and Path(to).is_file() and not Path(it["local_path"]).exists():
                 it["local_path"] = to
         self.mirror_lock = threading.RLock()
+        self._listed = None
         self._woken = 0.0
 
     def save(self):
@@ -2616,6 +2617,8 @@ class Agent:
         for p, f in zip(here, files):
             if f not in there or edit_signature(f.read_bytes()) != sig:
                 write_whole(f, data)
+                if is_base and f == files[0]:
+                    it["synced_mtime"] = -1  # an edit for LPL, also when the last sync was a moment ago
                 if f in there or not is_base:  # darktable may know this copy: read it again
                     self.bridge.add("refresh", "%s\t%d" % (p, n))
             seen[str(f)] = f.stat().st_mtime
@@ -2626,6 +2629,19 @@ class Agent:
         """Everything on this PC that belongs to a photo, in all its folders (the RAWs last)."""
         ps = self.places(it)
         return [f for p in ps for f in [Path(str(p) + ".xmp"), Path(str(p) + ".part")] + list(local_versions(p).values())] + ps
+
+    def list_photos(self) -> None:
+        """photos.txt for the bridge: every photo file kept here. darktable imports the ones its open library lacks each
+        time it starts, so the series folders are in its film roll list, however it was started."""
+        with self.lock:
+            text = "".join("%s\n" % p for it in self.items.values()
+                           if it.get("status") != "downloading" and not copy_failed(it) for p in self.places(it))
+        if text != self._listed:
+            try:
+                write_whole(BRIDGE / "photos.txt", text.encode("utf-8"))
+                self._listed = text
+            except OSError as e:
+                log.debug("photos.txt not written: %s", e)
 
     def forget_in_darktable(self, it: dict) -> None:
         for p in self.places(it):
@@ -3256,6 +3272,7 @@ class Agent:
     def watch(self):
         for pid in list(self.items):
             self.mirror(pid)
+        self.list_photos()
         # a darktable that was just started takes requests only once its first photo is there: wake it until then
         if time.time() - _last_launch[0] < 60 and time.time() - self._woken > 4 and bridge_alive():
             self._woken = time.time()

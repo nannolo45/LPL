@@ -79,6 +79,7 @@ def test_a_photo_of_two_series_lies_in_both(agent, agent_mod):  # noqa: F811
     a, b = agent.places(one)
     edit_xmp(b)
     agent.sync("1")
+    assert one["status"] == "synced", one
     assert agent_mod.edit_signature(sidecar(a)) == agent_mod.edit_signature(sidecar(b))
     assert b"exposure" in agent.srv._req("GET", "/api/photos/1/xmp").read()
     assert "refresh\t%s\t0" % a in agent.bridge.pending
@@ -132,3 +133,29 @@ def test_no_copies_before_darktable_5_8(agent, agent_mod, monkeypatch):  # noqa:
     assert not agent.can_share()
     (agent_mod.BRIDGE / "darktable-version.txt").write_text("5.10.0")
     assert agent.can_share()
+
+
+def test_an_edit_right_after_a_sync_is_sent(agent, agent_mod):  # noqa: F811
+    """Fast machines: the edit taken over from another copy is as new as the last sync."""
+    agent.edit(["1", "2"], job([1, 2], ["Lake"]))
+    agent.edit(["1", "2"], job([1, 2], ["Best"]))
+    one = agent.items["1"]
+    edit_xmp(agent.places(one)[1])
+    agent.mirror("1")
+    x = Path(one["local_path"] + ".xmp")
+    if one["synced_mtime"] > 0:
+        one["synced_mtime"] = x.stat().st_mtime  # what a clock that has not moved on gives
+    agent.sync("1")
+    assert b"exposure" in agent.srv._req("GET", "/api/photos/1/xmp").read()
+
+
+def test_the_bridge_gets_a_list_of_every_copy(agent, agent_mod):  # noqa: F811
+    listed = lambda: (agent_mod.BRIDGE / "photos.txt").read_text(encoding="utf-8").splitlines()  # noqa: E731
+    agent.edit(["1", "2"], job([1, 2], ["Città"]))
+    agent.edit(["2", "1"], job([2, 1], ["Best"]))
+    agent.watch()
+    assert sorted(listed()) == sorted(str(agent_mod.WORK / d / f) for d in ("Città", "Best") for f in files(agent_mod, "Best"))
+    for i in ("1", "2"):
+        agent.release(i)
+    agent.watch()
+    assert not listed()
