@@ -13,6 +13,8 @@
                              open    <image path>    (import if needed and show it in darkroom; first one is shown)
                              import  <image path>    (import only, so it is in the filmstrip)
                              reload  <image path>    (re-read its XMP, after LPL changed rating/labels/tags)
+                             move    <image path> <tab> <new path>   (darktable moves the photo and its XMPs there)
+                             folder  <folder>        (show this folder in lighttable and the filmstrip)
                              forget  <image path>    (remove it from the darktable library)
     <bridge>/alive         timestamp written every few seconds, so the agent knows the bridge runs
     <bridge>/outbox/<name>.jpg + <name>.done
@@ -97,6 +99,10 @@ local function norm(p)
   return p
 end
 
+local function short(path)
+  return (tostring(path):match("[^/\\]+$")) or tostring(path)
+end
+
 local function image_path(img)
   return img.path .. sep .. img.filename
 end
@@ -157,24 +163,25 @@ end
 -- Lighttable must be showing the photo's folder for darktable to open it: darktable enters the darkroom on the
 -- selected (or hovered) image, counts a selection only among the images of the current collection, and refuses
 -- without an error when that gives nothing. So: collect the working copy's folder, select the photo, then switch.
-local function collect_folder(img)
+local function collect_folder(folder)
   local ok, err = pcall(function()
     local rule = dt.gui.libs.collect.new_rule()
     rule.mode = "DT_LIB_COLLECT_MODE_AND"
     rule.item = "DT_COLLECTION_PROP_FILMROLL"
-    rule.data = img.path
+    rule.data = folder
     dt.gui.libs.collect.filter({ rule })
   end)
   if not ok then status("could not show the working folder in lighttable: " .. tostring(err)) end
 end
 
-local function show(img)
+local function show(img, folder)
   local ok, err = pcall(function()
     if dt.gui.current_view() == dt.gui.views.darkroom then
+      if folder then collect_folder(folder) end
       dt.gui.views.darkroom.display_image(img)
       return
     end
-    collect_folder(img)
+    collect_folder(folder or img.path)
     dt.gui.selection({ img })
     dt.gui.current_view(dt.gui.views.darkroom)
   end)
@@ -194,16 +201,42 @@ local function show(img)
   return false
 end
 
+-- darktable moves the photo itself, so its library, the versions and their XMPs stay together. Whatever comes of it,
+-- the new path then stands for this photo in the requests that follow.
+local function move(old, new)
+  local img = import(old)
+  if not img then status("could not move " .. short(old) .. ": not found") return end
+  local dir = new:match("^(.*)[/\\][^/\\]+$")
+  local ok, err = pcall(function() dt.database.move_image(img, dt.films.new(dir)) end)
+  known[norm(new)] = img
+  if ok and file_exists(new) then status("moved " .. short(new) .. " to " .. short(dir))
+  else status("could not move " .. short(old) .. ": " .. tostring(err)) end
+end
+
+-- the agent moved the file while darktable was closed: take the entry (and its versions) at the old path out
+local function forget_moved(path)
+  local dir, name = path:match("^(.*)[/\\]([^/\\]+)$")
+  if not dir then return end
+  local gone = {}
+  for i = 1, #dt.films do
+    local film = dt.films[i]
+    if norm(film.path) == norm(dir) then
+      for k = 1, #film do if film[k].filename == name then table.insert(gone, film[k]) end end
+    end
+  end
+  for _, img in ipairs(gone) do pcall(function() dt.database.delete(img) end) end
+end
+
 local function forget(path)
   local img = find_image(path)
   if not img then
     local f = io.open(path, "rb")  -- only look it up if the file is still there
-    if not f then return end
+    if not f then forget_moved(path) return end
     f:close()
     img = import(path)
     if not img then return end
   end
-  known[norm(path)] = nil
+  for k, v in pairs(known) do if v == img then known[k] = nil end end  -- a moved photo is known by two paths
   local ok = pcall(function() dt.database.remove(img) end)
   if not ok then pcall(function() dt.database.delete(img) end) end
 end
@@ -233,10 +266,6 @@ status = function(msg)
   while #status_lines > 25 do table.remove(status_lines, 1) end
   write_file(STATUS, table.concat(status_lines, "\n") .. "\n")
   log(msg)
-end
-
-local function short(path)
-  return (tostring(path):match("[^/\\]+$")) or tostring(path)
 end
 
 -- Requests are read by the background loop (plain file reading only) and carried out on darktable's
@@ -271,7 +300,7 @@ local function carry_out()
   local todo = pending
   pending = {}
   announced = false
-  local first = nil
+  local first, folder = nil, nil
   for _, r in ipairs(todo) do
     if r.cmd == "open" or r.cmd == "import" then
       local img = import(r.path)
@@ -285,13 +314,20 @@ local function carry_out()
     elseif r.cmd == "reload" then
       local img = import(r.path)
       if img then reload_sidecar(img) end
+    elseif r.cmd == "move" then
+      local old, new = r.path:match("^(.-)\t(.+)$")
+      if old then move(old, new) end
+    elseif r.cmd == "folder" then
+      folder = r.path
     elseif r.cmd == "forget" then
       forget(r.path)
     end
   end
   if first then
     status("opening in darkroom: " .. short(first.filename))
-    if show(first) then status("opened " .. short(first.filename)) end
+    if show(first, folder) then status("opened " .. short(first.filename)) end
+  elseif folder then
+    collect_folder(folder)
   end
 end
 

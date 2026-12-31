@@ -40,15 +40,16 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from queue import Empty, Queue
 
-VERSION = "0.4.0"  # 0.4.0 (22 Dec 2026): updates itself and the darktable script (docs/agent-self-update.md); 0.3.4 (21 Dec 2026): darktable updated in place (5.8) is seen without restarting the agent; 0.3.3 (19 Dec 2026): a crash in a console window is shown and held, and logged; 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
+VERSION = "0.5.0"  # 0.5.0 (31 Dec 2026): photos sent from a series lie together in a folder named after it (docs/edit-series.md); 0.4.0 (22 Dec 2026): updates itself and the darktable script (docs/agent-self-update.md); 0.3.4 (21 Dec 2026): darktable updated in place (5.8) is seen without restarting the agent; 0.3.3 (19 Dec 2026): a crash in a console window is shown and held, and logged; 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
 # What this agent can do beyond the first protocol, announced in every heartbeat (docs/devices-stop-estimate.md):
 # batch = reports how far each edit job is; cancel = stops a job or leaves out photos when the heartbeat answer
 # says so; open = honours "open": false in an edit job (copy the photos, do not open darktable);
 # versions = darktable duplicates (IMG_01_02.RAF.xmp) are copied beside the RAW and sent back with version=n (R17);
 # shared = darktable styles, presets and module layouts are shared through LPL (R11; left out when the agent's
 # darktable/module-names.json is missing).
+# place = photos are kept in a folder named after where they were sent from (docs/edit-series.md).
 # luts = darktable's LUT folder (lut 3D files) is carried through LPL (R19, docs/luts-r19.md).
-CAPS = ["batch", "cancel", "open", "versions", "shared", "luts", "send-conf"]
+CAPS = ["batch", "cancel", "open", "versions", "shared", "luts", "send-conf", "place"]
 CHUNK = 256 * 1024  # most bytes taken from a download at once; a Stop is noticed between two of them
 IS_WIN = os.name == "nt"
 NO_WINDOW = 0x08000000 if IS_WIN else 0  # CREATE_NO_WINDOW
@@ -282,6 +283,34 @@ class Server:
                 if nxt > 0:
                     return None, None, nxt
             raise
+
+
+# ------------------------------------------------------------------ folders of the working set (docs/edit-series.md)
+_RESERVED = re.compile(r"^(con|prn|aux|nul|com\d|lpt\d)(\.|$)", re.I)  # names Windows keeps for itself
+MAX_PLACE = 120  # characters of the whole place: Windows refuses paths over 260
+
+
+def place_folder(place) -> Path:
+    """The working-set folder for photos sent from `place` (["Grecia", "Athens", "02"]); WORK itself without one.
+    The server has cleaned the names already; checked again here because they become folders on this PC."""
+    parts = []
+    for p in place if isinstance(place, list) else []:
+        n = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", str(p)).strip()[:80].rstrip(" .")
+        if n:
+            parts.append("_" + n if _RESERVED.match(n) else n)
+    while len(parts) > 1 and len("/".join(parts)) > MAX_PLACE:
+        parts.pop(0)
+    return WORK.joinpath(*parts)
+
+
+def prune_folders(d: Path) -> None:
+    """Remove this folder of the working set and the ones above it, as far as they are empty."""
+    while d != WORK and WORK in d.parents:
+        try:
+            d.rmdir()
+        except OSError:
+            return
+        d = d.parent
 
 
 # ------------------------------------------------------------------ versions (R17)
@@ -843,6 +872,8 @@ class BridgeQueue:
         and repeated commands for the same file are merged, so a backlog doesn't open a pile of photos."""
         line = "%s\t%s" % (cmd, path)
         with self.lock:
+            if cmd == "folder":  # only the latest folder is shown
+                self.pending = [l for l in self.pending if not l.startswith("folder\t")]
             if cmd == "open":
                 self.pending = [("import\t" + l.split("\t", 1)[1]) if l.startswith("open\t") else l for l in self.pending]
             self.pending = [l for l in self.pending if l.split("\t", 1)[1] != str(path) or l.split("\t", 1)[0] not in ("open", "import", cmd)]
@@ -2221,7 +2252,8 @@ class Agent:
                     except OSError:
                         pass
                 self.items.pop(pid, None)
-        for part in WORK.glob("*.part"):
+                prune_folders(p.parent)
+        for part in list(WORK.rglob("*.part")):
             try:
                 part.unlink()
             except OSError:
@@ -2405,8 +2437,61 @@ class Agent:
             else:
                 it["progress"] = round(progress, 3)
 
-    def local_path(self, pid: str, filename: str) -> Path:
-        return WORK / ("%s_%s" % (pid, filename))
+    def local_path(self, pid: str, filename: str, folder: Path = None) -> Path:
+        return (folder or WORK) / ("%s_%s" % (pid, filename))
+
+    def move_to(self, it: dict, folder: Path) -> Path:
+        """Put a photo that is here already into another folder of the working set. While darktable runs, darktable
+        moves it itself (the bridge's "move"), so its library stays right, and settle() sees when it has; otherwise the
+        files are renamed here. Returns the path to open."""
+        self.settle(it)
+        old, new = Path(it["local_path"]), folder / Path(it["local_path"]).name
+        if old == new:
+            it.pop("move_to", None)
+            return old
+        if new.exists():
+            return old
+        if darktable_running():
+            if not bridge_alive():
+                return old  # nobody to ask: it stays where it is, and opens from there
+            folder.mkdir(parents=True, exist_ok=True)
+            it["move_to"] = str(new)
+            self.bridge.add("move", "%s\t%s" % (old, new))
+            return new
+        done = []
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            for f in [old, Path(str(old) + ".xmp")] + list(local_versions(old).values()):
+                if f.is_file():
+                    os.replace(f, folder / f.name)
+                    done.append(f)
+        except OSError as e:
+            log.warning("could not move %s to %s: %s", old, folder, e)
+            for f in done:
+                os.replace(folder / f.name, f)
+            prune_folders(folder)
+            return old
+        it["local_path"] = str(new)
+        it.pop("move_to", None)
+        prune_folders(old.parent)
+        self.bridge.add("forget", old)  # darktable's library may still list it at its old place
+        return new
+
+    def settle(self, it: dict) -> None:
+        """Has darktable carried out a move it was asked for? Then the photo is at its new place."""
+        with self.lock:
+            to = it.get("move_to")
+            old = Path(it["local_path"])
+            if not to or old.exists() or not Path(to).is_file():
+                return
+            new = Path(to)
+            for f in [Path(str(old) + ".xmp")] + list(local_versions(old).values()):  # a sidecar darktable did not know
+                if f.is_file() and not (new.parent / f.name).exists():
+                    os.replace(f, new.parent / f.name)
+            it["local_path"] = to
+            it.pop("move_to", None)
+            prune_folders(old.parent)
+        self.save()
 
     RENDER_BATCH = 6      # photos per darktable-cli run
     RENDER_AHEAD = 8      # photos downloaded ahead of the one being rendered
@@ -2706,6 +2791,7 @@ class Agent:
             if b:
                 b["state"] = "running"
         want_open = (job.get("payload") or {}).get("open", True) is not False if job else True
+        folder = place_folder(((job or {}).get("payload") or {}).get("place"))
         opened = []
         for pid in ids:
             if jid is not None and jid in self.cancel_jobs:
@@ -2715,9 +2801,13 @@ class Agent:
                 continue
             with self.lock:
                 it = self.items.get(pid)
+            if it:
+                self.settle(it)
             if it and Path(it["local_path"]).is_file() and it.get("status") != "downloading" and not copy_failed(it):
                 self.refresh_versions(str(pid), it)
-                opened.append(Path(it["local_path"]))
+                # several photos sent together end up together; one photo opened again stays in the folder it is in
+                together = folder != WORK and len(ids) > 1
+                opened.append(self.move_to(it, folder) if together else Path(it["local_path"]))
                 self._mark(b, "present", pid)
                 continue
             try:
@@ -2729,7 +2819,8 @@ class Agent:
                 self.message = "Could not copy photo %s: %s" % (pid, e)
                 self._mark(b, "failed", pid)
                 continue
-            dest = self.local_path(pid, info["filename"])
+            dest = self.local_path(pid, info["filename"], folder)
+            dest.parent.mkdir(parents=True, exist_ok=True)
             it = {"id": int(pid), "filename": info["filename"], "local_path": str(dest), "status": "downloading",
                   "checkout_ts": info["server_time"], "synced_mtime": 0, "synced_ts": 0, "error": ""}
             with self.lock:
@@ -2769,6 +2860,7 @@ class Agent:
                             pass
                 with self.lock:
                     self.items.pop(pid, None)
+                prune_folders(dest.parent)
                 self._copying(b)
                 self.save()
                 if jid is not None and jid in self.cancel_jobs:
@@ -2793,6 +2885,8 @@ class Agent:
         paths = []
         for pid in ids:
             it = self.items.get(pid)
+            if it:
+                self.settle(it)
             if it and Path(it["local_path"]).is_file():
                 paths.append(Path(it["local_path"]))
             else:
@@ -2807,6 +2901,7 @@ class Agent:
             self.bridge.add("open", paths[0])
             for p in paths[1:]:
                 self.bridge.add("import", p)
+            self.bridge.add("folder", paths[0].parent)  # lighttable and filmstrip show the photos sent
             self.bridge.flush()
             self.message = ("Sent to darktable. It opens as soon as you move the mouse over darktable's window "
                             "(darktable only takes outside requests while you use it).")
@@ -2827,9 +2922,11 @@ class Agent:
                 self.bridge.add("open", paths[0])  # darktable is starting: the bridge picks it up once it's ready
             for p in paths[1:]:
                 self.bridge.add("import", p)
+        if not (running and self.message.startswith("Sent to darktable")):
+            self.bridge.add("folder", paths[0].parent)
         with self.lock:  # the first one is opened in the darkroom; the others are imported and wait to be opened
             for it in self.items.values():
-                if it["status"] in ("opening", "ready") and it["local_path"] == str(paths[0]):
+                if it["status"] in ("opening", "ready") and str(paths[0]) in (it["local_path"], it.get("move_to")):
                     it["status"] = "editing"
                 elif it["status"] == "opening":
                     it["status"] = "ready"
@@ -2971,17 +3068,21 @@ class Agent:
         self.sync(pid)
         if it["status"] == "error":
             return
+        self.settle(it)
         p = Path(it["local_path"])
         if darktable_running():
             self.bridge.add("forget", p)
             self.bridge.flush()
             time.sleep(1.5)
+            self.settle(it)  # a move that was still waiting came first
+            p = Path(it["local_path"])
         try:
             for f in [Path(str(p) + ".xmp"), p] + list(local_versions(p).values()):
                 if f.exists():
                     f.unlink()
             with self.lock:
                 self.items.pop(pid, None)
+            prune_folders(p.parent)
         except OSError as e:
             it.update(status="error", error="could not delete local copy (still open in darktable?): %s" % e)
         self.save()
@@ -2995,16 +3096,20 @@ class Agent:
             return
         if mode == "failed" and not copy_failed(it):
             return
+        self.settle(it)
         if mode != "keep":
             p = Path(it["local_path"])
             if mode == "discard" and darktable_running():
                 self.bridge.add("forget", p)
                 self.bridge.flush()
                 time.sleep(1.5)
+                self.settle(it)
+                p = Path(it["local_path"])
             try:
                 for f in [Path(str(p) + ".xmp"), p, Path(str(p) + ".part")] + list(local_versions(p).values()):
                     if f.exists():
                         f.unlink()
+                prune_folders(p.parent)
             except OSError as e:
                 it.update(status="error", error="could not delete local copy (still open in darktable?): %s" % e)
                 self.save()
@@ -3015,6 +3120,8 @@ class Agent:
 
     # --- watching
     def watch(self):
+        for it in list(self.items.values()):
+            self.settle(it)
         outbox = BRIDGE / "outbox"
         for marker in list(outbox.glob("*.done")):
             try:

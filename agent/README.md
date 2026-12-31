@@ -19,6 +19,8 @@ Files it uses:
 | darktable's `data.db` (read from a read-only snapshot; written only by "Update <PC>" in LPL's Devices tab, while darktable is closed) | `%LOCALAPPDATA%\darktable\data.db` | `~/.config/darktable/data.db` |
 | darktable bridge script | `%LOCALAPPDATA%\darktable\lua\lightphotolibrary\lpl_bridge.lua` + `require "lightphotolibrary/lpl_bridge"` in `luarc` | `~/.config/darktable/lua/lightphotolibrary/…` (Flatpak: `~/.var/app/org.darktable.Darktable/config/darktable/…`) |
 
+Photos sent from a series, a strip or a library folder are kept in a folder with its name (`work/Lake walk/`), which darktable shows as one film roll (`docs/edit-series.md`).
+
 Settings in `agent.json`: `server`, `password`, `name`, `darktable` (path, or `flatpak`), `library` (`dedicated` = small separate darktable library for the working set, or `memory`), `auto_sync_seconds` (0 = only sync when you leave the image or press Sync), `darktable_configdir` / `darktable_datadb` (other places for darktable's config folder or its `data.db`).
 
 `darktable/module-names.json` (a copy of darktable-android `schema/module-names.json`) says which presets are presets of processing modules and are shared; without it the agent does not share styles and presets.

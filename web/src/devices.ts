@@ -62,6 +62,12 @@ export function defaultAgent<A extends Pick<Agent, 'id' | 'os' | 'online'> & { l
   return recent.find(a => a.id === last) || recent.find(a => !isPhoneAgent(a) && a.online) || recent.find(a => !isPhoneAgent(a)) || recent[0] || null
 }
 
+/** The device this browser sent photos to last, while LPL still knows it ("Edit whole series" goes there without asking). */
+export function lastEditDevice<A extends Pick<Agent, 'id' | 'os'>>(agents: A[], last: string | null = storedDevice()): A | null {
+  return editTargets(agents).find(a => a.id === last) || null
+}
+const storedDevice = () => { try { return localStorage.getItem('lpl.editDevice') } catch { return null } }
+
 /** The state shown on a device's card, as pills ([ok, words]). A PC agent reports its darktable and the Lua
  *  bridge; the darktable phone app heartbeats only while it is open on the screen, reports in darktable_running
  *  whether a photo is open in its darkroom, and always sends bridge_alive true (it has no bridge), so its card

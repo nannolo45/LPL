@@ -475,7 +475,14 @@ body:not(.phone-ui) .bselbar.low ~ .bzoom, body:not(.phone-ui) .bselbar.low ~ .b
 .bitem.found:not(.sel) { box-shadow: 0 0 0 2px #212124, 0 0 0 4px rgba(232,163,61,.45); }
 .sth.found:not(.sel) .box::after { content: ''; position: absolute; inset: 0; border: 2px dashed rgba(232,163,61,.7); border-radius: 5px; pointer-events: none; }
 .sth.found .cap { color: var(--accent-text); }
+.sv-edit { flex: 0 0 auto; display: inline-flex; gap: 1px; }
+.sv-edit .btn { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.sv-edit .btn:first-child:not(:last-child) { border-radius: 6px 0 0 6px; }
+.sv-edit .sv-edit-pick { border-radius: 0 6px 6px 0; padding: 0 7px; }
 .sv-link { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 9px; font-size: 12px; white-space: nowrap; border: 1px solid var(--line2); background: transparent; color: var(--soft); }
+.ctxbar .sv-link { flex: 0 1 auto; min-width: 96px; }
+.ctxbar .sv-link > .row { min-width: 0; }
+.ctxbar .sv-link > .row > span { overflow: hidden; text-overflow: ellipsis; }
 .sv-link.on { border-color: var(--accent-line); background: var(--accent-bg); color: var(--accent-text); }
 .sv-link:disabled { cursor: default; opacity: .8; }
 .sv-sw { flex: 0 0 auto; width: 30px; height: 16px; border-radius: 8px; background: #4a4a52; position: relative; display: inline-block; }

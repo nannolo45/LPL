@@ -293,8 +293,10 @@ export function SeriesView() {
     s.patchFilters({ series: series ? series.id : null, series_folder: folder ? folder.id : null, folder: null, folders: [], month: null, tag: null })
     s.setSort([{ f: 'custom', d: 'asc' }]); s.setView('grid')
   }
+  const total = folder ? folder.total_count ?? folder.count : series!.count
   const menu: MenuItem[] = [
     { label: s.sel.length === 1 ? "Show the selected photo's folder in the library" : `Show ${folder ? 'the folder' : 'the series'} in the library, in order`, onClick: showInLibrary },
+    ops.editItem(target, total),
     ops.downloadItem(target, name, folder ? folder.total_count ?? folder.count : series!.count),
     ...(folder ? [{ label: `New series in ${folder.name}`, onClick: () => { ops.newSeries(folder) } }, { label: `New folder in ${folder.name}`, onClick: () => { ops.newFolder(folder) } }] : []),
     ...(folder && crumbs.length ? [{ label: `Open the folder ${crumbs[crumbs.length - 1].name}`, onClick: () => ops.open({ kind: 'folder', id: crumbs[crumbs.length - 1].id }) }] : []),
@@ -394,9 +396,10 @@ export function SeriesView() {
             {folder && <span className="sv-ficon"><FolderIcon size={18} /></span>}
             {crumbs.map(f => <button key={f.id} className="linkbtn muted sv-crumb" onClick={() => ops.open({ kind: 'folder', id: f.id })} title={`Open the folder ${f.name}`}>{f.name} /</button>)}
             <span className="display" style={{ fontSize: 17, fontWeight: 500 }}>{name}</span>
-            <span className="muted" style={{ whiteSpace: 'nowrap' }}>{counts}</span>
+            <span className="muted" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>{counts}</span>
             {seg}{link}{hiddenChip}{filterChip}{sortChip}
             <div className="grow" />
+            {ops.editButton(target, total)}
             {add}
             <button type="button" className="sv-more sv-full-btn" aria-pressed={full} onClick={() => toggleFull()}
               aria-label={full ? 'Leave full screen' : `Full screen ${mode === 'board' ? 'board' : 'strip'}`}
