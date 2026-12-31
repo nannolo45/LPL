@@ -27,7 +27,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: sudo apt-get update -q && sudo apt-get install -y -q lua5.4 libimage-exiftool-perl
-      - run: pip install -q -r server/requirements-dev.txt && cd server && python -m pytest -q tests/test_pc_agent*.py tests/test_bridge_lua.py tests/test_agent_update.py
+      - run: pip install -q -r server/requirements-dev.txt && cd server && python -m pytest -q tests/test_pc_agent*.py tests/test_bridge_lua.py tests/test_agent_update.py tests/test_agent_setup_host.py
 
   build:
     needs: tests

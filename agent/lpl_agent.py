@@ -27,6 +27,7 @@ import platform
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -40,7 +41,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from queue import Empty, Queue
 
-VERSION = "0.5.0"  # 0.5.0 (31 Dec 2026): photos sent from a series lie together in a folder named after it (docs/edit-series.md); 0.4.0 (22 Dec 2026): updates itself and the darktable script (docs/agent-self-update.md); 0.3.4 (21 Dec 2026): darktable updated in place (5.8) is seen without restarting the agent; 0.3.3 (19 Dec 2026): a crash in a console window is shown and held, and logged; 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
+VERSION = "0.5.1"  # 0.5.1 (31 Dec 2026): updates also with an expired certificate in Windows' store; setup: hosting switched off goes back to the NAS; 0.5.0 (31 Dec 2026): photos sent from a series lie together in a folder named after it (docs/edit-series.md); 0.4.0 (22 Dec 2026): updates itself and the darktable script (docs/agent-self-update.md); 0.3.4 (21 Dec 2026): darktable updated in place (5.8) is seen without restarting the agent; 0.3.3 (19 Dec 2026): a crash in a console window is shown and held, and logged; 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
 # What this agent can do beyond the first protocol, announced in every heartbeat (docs/devices-stop-estimate.md):
 # batch = reports how far each edit job is; cancel = stops a job or leaves out photos when the heartbeat answer
 # says so; open = honours "open": false in an edit job (copy the photos, do not open darktable);
@@ -1033,6 +1034,17 @@ def start_local_library(cfg: dict) -> None:
 HOST = {"url": "", "error": "", "addresses": []}
 
 
+def forget_shared_state() -> None:
+    """This PC goes from its own library to the NAS's or back: another server, where the item numbers noted for styles,
+    presets and LUT files mean other items. The notes are put aside; the next sync compares everything anew."""
+    for name in ("shared.json", "luts.json"):
+        f = STATE_FILE.with_name(name)
+        try:
+            os.replace(f, f.with_suffix(".old"))
+        except FileNotFoundError:
+            pass
+
+
 def host_url(cfg: dict) -> str:
     return "http://127.0.0.1:%d" % int(cfg.get("host_port", 8080))
 
@@ -1044,6 +1056,8 @@ def apply_host(cfg: dict) -> None:
         return
     url = host_url(cfg)
     if cfg.get("server") != url:
+        if cfg.get("server") not in ("", "http://nas:8080", None):
+            cfg["server_before_host"] = cfg["server"]  # setup offers it again when hosting is switched off
         cfg["server"] = url
         cfg["password"] = cfg.get("host_password", "")
         cfg.pop("token", None)
@@ -1933,9 +1947,27 @@ def update_wanted(m: dict) -> str:
     return ""
 
 
+def open_https(url: str, timeout: float):
+    """urlopen; when this computer's own certificate store fails the check, once more with the certificates that came
+    with the agent (certifi). Python takes in everything in Windows' store, and an expired certificate there stopped
+    every update on Tom's Desktop ("certificate has expired", 28 Dec 2026). The check itself is never left out."""
+    try:
+        return urllib.request.urlopen(url, timeout=timeout)
+    except urllib.error.URLError as e:
+        if not isinstance(e.reason, ssl.SSLCertVerificationError):
+            raise
+        try:
+            import certifi
+        except ImportError:  # Linux without it: the system's store is the one that counts
+            raise e
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # only certifi's: create_default_context would add Windows' again
+        ctx.load_verify_locations(certifi.where())
+        return urllib.request.urlopen(url, timeout=timeout, context=ctx)
+
+
 def fetch_update(url: str, dest: Path, sha: str) -> None:
     h = hashlib.sha256()
-    with urllib.request.urlopen(url, timeout=60) as r, open(dest, "wb") as f:
+    with open_https(url, timeout=60) as r, open(dest, "wb") as f:
         while True:
             b = r.read(CHUNK)
             if not b:
@@ -2142,7 +2174,7 @@ class Updater:
         self.last = time.time()
         m = {}
         try:
-            with urllib.request.urlopen(UPDATE_URL + "agent-update.json", timeout=30) as r:
+            with open_https(UPDATE_URL + "agent-update.json", timeout=30) as r:
                 m = json.loads(r.read(1 << 20))
             want = update_wanted(m)
             if not want:
@@ -3165,11 +3197,13 @@ class Agent:
     def pair_if_due(self) -> bool:
         """Has a password and no key yet, and the server can give keys: ask for this PC's own key, keep it in the
         config and delete the password from the config file. The key is never logged (its id is)."""
-        if not self.cfg.get("password") or self.cfg.get("token") or "device_tokens" not in (self.server_caps or []):
+        if getattr(self, "no_pairing", False) or not self.cfg.get("password") or self.cfg.get("token") or "device_tokens" not in (self.server_caps or []):
             return False
         try:
             r = self.srv.json("POST", "/api/agents/pair", {"agent": self.cfg["id"], "name": self.cfg.get("name", "")})
         except Exception as e:
+            if isinstance(e, urllib.error.HTTPError) and e.code == 400:
+                self.no_pairing = True  # LPL has no password set, so there are no keys: not asked every 2 seconds
             log.warning("could not get a key of its own from LPL (keeps using the password): %s", e)
             return False
         tok = r.get("token")
@@ -3312,10 +3346,23 @@ def normalize_server(v: str) -> str:
 
 def setup(cfg: dict) -> None:
     print("LightPhotoLibrary agent setup\n")
+    hosted = bool(cfg.get("host"))
     host_setup(cfg)
     if cfg.get("host"):
         apply_host(cfg)
-    v = "" if cfg.get("host") else input("Server address, e.g. http://192.168.1.50:8080 [%s]: " % cfg["server"]).strip()
+    if hosted != bool(cfg.get("host")):
+        forget_shared_state()
+    if hosted and not cfg.get("host"):  # back to a NAS: this PC's own address, password and key are of no use there
+        cfg["server"] = cfg.pop("server_before_host", "")
+        for k in ("password", "token", "token_id"):
+            cfg.pop(k, None)
+    v = ""
+    while not cfg.get("host"):
+        v = input("Address of LightPhotoLibrary on the NAS, e.g. http://192.168.1.50:8080%s: "
+                  % (" [%s]" % cfg["server"] if cfg["server"] else "")).strip()
+        if v or cfg["server"]:
+            break
+        print("An address is needed: the one you open LightPhotoLibrary with in the browser.")
     if v:
         cfg["server"] = normalize_server(v)
         print("Using %s" % cfg["server"])
@@ -3374,7 +3421,9 @@ def default_pictures() -> str:
 
 def host_setup(cfg: dict) -> None:
     """Ask once: does this PC host its library for the other devices (no NAS)? Off by default."""
-    v = input("Host my library for my other devices (phone, laptop) - for a PC without a NAS? [%s]: "
+    print("Only for people WITHOUT a NAS: this PC can host the library itself. With LightPhotoLibrary on a NAS, answer n\n"
+          "(a PC that hosts talks only to its own library, and the NAS shows it as offline).")
+    v = input("Host the library on this PC? [%s]: "
               % ("Y/n" if cfg.get("host") else "y/N")).strip().lower()
     if v:
         cfg["host"] = v.startswith("y")
@@ -3442,6 +3491,13 @@ def selftest(cfg: dict) -> int:
             lines.append("rawpy: ok")
         except Exception as e:
             lines.append("rawpy: %s" % e)
+        try:
+            import certifi
+            ok_md = ok_md and Path(certifi.where()).is_file()
+            lines.append("certificates: %s" % ("ok" if Path(certifi.where()).is_file() else "MISSING"))
+        except Exception as e:
+            lines.append("certificates: %s" % e)
+            ok_md = False
         ok = bool(ver) and b"LightPhotoLibrary" in html and ok_md
     except Exception as e:
         lines.append("FAILED: %s" % e)

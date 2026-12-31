@@ -159,3 +159,9 @@ QR codes.
 - When the PC is off, photos already in the darktable app stay editable; the edits are sent when the PC is back.
 - Edit on the PC as always in darktable; the phone sees the edits.
 - "Edit in darktable" on the phone → choose your PC: darktable opens the photo on the PC.
+
+## With a NAS: do not host (31 Dec 2026)
+A PC that hosts reports only to its own library, so LightPhotoLibrary on the NAS shows it as offline. To go back: run the
+installer (or `lpl-agent.exe --setup` and restart the agent), answer **n** to "Host the library on this PC?" and give the
+NAS's address. Setup drops the hosting password and key, and puts `shared.json` and `luts.json` aside (`.old`): they hold
+item numbers of the other library. The hosted library itself stays in `host-library`.
