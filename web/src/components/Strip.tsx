@@ -10,7 +10,7 @@ import { bumpSeries, MenuButton, MenuItem, SeriesOps, seriesRev, showFrameOnBoar
 import { useBackLayer } from '../back'
 import { selectionIds } from '../devices'
 import { DeviceSheet, EditOnDevice, Handoff, useEditTarget } from './DeviceSheet'
-import { headingsAbove, idsOfLanes, nestJoin, seriesParts, stripHandoff, underHeading } from '../stripedit'
+import { headingsAbove, idsOfLanes, nestJoin, placeOfPhotos, seriesParts, setOpenPlace, stripHandoff, underHeading } from '../stripedit'
 import { UndoBar } from './UndoBar'
 import { FolderIcon, LinkIcon } from './SeriesTree'
 import { VersionBadge } from './Versions'
@@ -246,7 +246,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
   const pageList = () => state.current.all
   const openPhoto = (id: number) => {
     const how = getSettings().boardPhotoDouble
-    if (how === 'darktable') { s.editInDarktable([id]); return }
+    if (how === 'darktable') { s.editInDarktable([id], undefined, placeOf([id])); return }
     const fk = focusRef.current
     const list = (fk && state.current.shownOf.get(fk)) || pageList(), k = list.findIndex(p => p.id === id)
     if ((how === 'fullscreen' || phone) && k >= 0) s.setFullscreen({ list, index: k })
@@ -832,7 +832,7 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
         if (lastTap && lastTap.id === id && now - lastTap.t < 350) {
           lastTap = null
           const g = gesture('strip.photo.double', true)
-          if (g === 'fullscreen') openPhoto(id); else if (g === 'darktable') s.editInDarktable([id])
+          if (g === 'fullscreen') openPhoto(id); else if (g === 'darktable') s.editInDarktable([id], undefined, placeOf([id]))
           return
         }
         lastTap = { id, t: now }
@@ -951,16 +951,11 @@ export function StripView({ target, name, folder, ops, onInfo, onNewSeries, ext,
     const ids = idsOfLanes([l.key], shownOf)
     return editItem(ids, lanePlace(l), l.series ? l.series.id : l.key === 'all' && target.kind === 'series' ? target.id : null)
   }
-  /** P9g: the selection's place: the lane its photos are in (the names they share when they lie in several), not the open
-   *  folder or series; selPlace(["Grecia","Athens","Bnw","02"]) for photos of strip 02 opened from Grecia */
-  const selPlace = (): string => {
-    const keys = [...new Set(selHere.map(id => laneOf.get(id)).filter((k): k is string => !!k))]
-    const places = keys.map(k => lanes.find(l => l.key === k)).filter((l): l is Lane => !!l).map(l => lanePlace(l).split('/'))
-    if (!places.length) return nestJoin(targetParts) || name
-    const common: string[] = []
-    for (let i = 0; i < places[0].length && places.every(p => p[i] === places[0][i]); i++) common.push(places[0][i])
-    return nestJoin(common) || nestJoin(targetParts) || name
-  }
+  /** where these photos are filed on the device: the folder of their series, not of the frame they are in (31 Dec 2026;
+   *  "Edit in darktable" in a frame's own menu still names the frame) */
+  const placeOf = (ids: number[]): string => placeOfPhotos(ids.map(id => lanes.find(l => l.key === laneOf.get(id))?.series?.id), target, s.series, s.seriesFolders) || name
+  const selPlace = (): string => placeOf(selHere)
+  useEffect(() => setOpenPlace(placeOf))
   /** a subfolder heading: every strip inside it, in the order shown */
   const groupIds = (fid: number): number[] => {
     const rows = data?.tree || []

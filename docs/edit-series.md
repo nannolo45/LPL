@@ -10,7 +10,9 @@ Hidden photos are left out. Photos sent from the board now carry the series as t
 
 - Several photos sent together lie together. A photo that is on the PC already gets a copy in the new folder and stays in
   the old one, so a photo of two series is in both (agent 0.5.2). The RAW is a hard link (no extra space), or a copy where
-  the disk has none. One photo opened again gets no new copy.
+  the disk has none. A single photo sent from a series (board, strip, inspector,
+  E key; job payload `in_series`, agent 0.5.3) goes into the series' folder too; one opened again from a library folder
+  gets no new copy. Photos picked in a series go to the series' folder; only a frame's own menu names the frame.
 - **Edits**: the agent keeps the sidecars (and versions) of all copies the same (`Agent.mirror`): an edit in one goes to the
   others within a few seconds and darktable reads them again (bridge request `refresh`), also the one open in the darkroom.
   Only one copy talks to LPL. If two copies were edited before they could agree, the later edit wins and the earlier one
