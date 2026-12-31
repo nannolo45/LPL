@@ -8,12 +8,18 @@ Hidden photos are left out. Photos sent from the board now carry the series as t
 **On the PC** (agent 0.5.0, cap `place`, see `send-place-r21.md`): the photos are kept in `work/<place>/`, for example
 `work/Lake walk/`, and darktable shows that folder in lighttable and in the filmstrip.
 
-- Several photos sent together end up together: those already on the PC are moved into the folder. One photo opened again
-  stays where it is. A photo lies in one folder only, so a second series that shares it takes it over.
-- While darktable runs, darktable moves the photo itself (bridge request `move`, Lua `move_image`), so its library, the
-  versions and the XMPs stay right; the agent notes `move_to` and takes the new path once the file is there (`settle`).
-  While darktable is closed the agent renames the files and has darktable drop the old entry at its next start.
-- darktable running without the bridge script: photos already on the PC stay in their old folder.
+- Several photos sent together lie together. A photo that is on the PC already gets a copy in the new folder and stays in
+  the old one, so a photo of two series is in both (agent 0.5.2). The RAW is a hard link (no extra space), or a copy where
+  the disk has none. One photo opened again gets no new copy.
+- **Edits**: the agent keeps the sidecars (and versions) of all copies the same (`Agent.mirror`): an edit in one goes to the
+  others within a few seconds and darktable reads them again (bridge request `refresh`), also the one open in the darkroom.
+  Only one copy talks to LPL. If two copies were edited before they could agree, the later edit wins and the earlier one
+  becomes a version of the photo. Time stamps alone are no edit (`edit_signature`), so nothing goes back and forth.
+- Copies need **darktable 5.8**: earlier ones hang when they read the sidecar of the photo the darkroom showed last. There
+  a photo stays in the folder it was sent to first, and the Devices page says so.
+- Release and discard remove all copies. A copy deleted by hand is let go; the others stay.
+- A darktable that is just starting takes no requests until 3 seconds after its first photo is loaded: importing or
+  changing the collection before that crashed 5.4.
 - Folders that become empty are removed.
 
 **Not covered**: a PC's own library (local and host mode) opens photos where they are, so a series stays spread over
