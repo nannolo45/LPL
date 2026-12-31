@@ -157,7 +157,7 @@ def running_agent(clean, base_url, agent_mod, monkeypatch):
         return r
     monkeypatch.setattr(m.Server, "_req", req)
     cfg = {"id": "pc-batch-test", "name": "Laptop", "server": base_url, "password": "", "auto_sync_seconds": 0,
-           "poll_seconds": 0.2, "local_library": False}
+           "poll_seconds": 0.2, "local_library": False, "only_with_darktable": False}
     a = m.Agent(cfg)
     t = threading.Thread(target=a.run, daemon=True)
     t.start()
@@ -282,7 +282,7 @@ def test_agent_restarted_in_the_middle_of_a_batch(big, base_url, agent_mod, monk
     launched = []
     monkeypatch.setattr(m, "launch_darktable", lambda cfg, image, guard=True: launched.append(image) or True)
     cfg = {"id": "pc-batch-test", "name": "Laptop", "server": base_url, "password": "", "auto_sync_seconds": 0,
-           "poll_seconds": 0.2, "local_library": False}
+           "poll_seconds": 0.2, "local_library": False, "only_with_darktable": False}
     ids = big[:3]
     a = m.Agent(cfg)
     a.take(a.srv.json("POST", "/api/agents/heartbeat", a.heartbeat_body()))
@@ -423,3 +423,35 @@ def test_windows_installer_keeps_its_window_open_on_errors():
     cmd = (root / "agent" / "install-windows.cmd").read_bytes()
     assert b"-ExecutionPolicy Bypass" in cmd and b"\r\n" in cmd
     assert "install-windows.cmd" in (root / ".github" / "workflows" / "agent-windows.yml").read_text(encoding="utf-8")
+
+
+def test_photos_sent_while_darktable_is_closed_wait_and_the_last_edit_still_arrives(big, running_agent, agent_mod, monkeypatch):
+    """docs/only-with-darktable.md, against the real server."""
+    from lpl import api, db
+    from fastapi.testclient import TestClient
+    c = TestClient(api.app)
+    a, launched, slow = running_agent
+    slow["delay"] = 0
+    dt = {"open": True}
+    monkeypatch.setattr(agent_mod, "darktable_running", lambda: dt["open"])
+    monkeypatch.setattr(agent_mod, "bridge_alive", lambda: dt["open"])
+    monkeypatch.setattr(a, "CLOSE_WAIT", 1.0, raising=False)
+    a.cfg.update(only_with_darktable=True, auto_sync_seconds=0.5)
+    seen = lambda: device(c)["last_seen"]
+    wait_for(lambda: device(c))
+    dt["open"] = False
+    wait_for(lambda: not a.touching)
+    last = wait_for(seen)
+    status = lambda j: db.conn().execute("SELECT status FROM jobs WHERE id=?", (j,)).fetchone()[0]
+    j = c.post("/api/jobs", json={"kind": "edit", "payload": {"ids": big[:1]}, "agent_id": "pc-batch-test"}).json()["id"]
+    time.sleep(1)
+    assert seen() == last and status(j) == "queued" and not launched
+    dt["open"] = True
+    it = wait_for(lambda: next((i for i in a.items.values() if i["status"] == "editing"), None))
+    assert not launched and wait_for(lambda: status(j) == "done")
+    # an edit written as darktable closes
+    xmp = Path(it["local_path"] + ".xmp")
+    text = xmp.read_text(encoding="utf-8")
+    xmp.write_text(text.replace("<rdf:Description ", "<rdf:Description  ", 1), encoding="utf-8")
+    dt["open"] = False
+    wait_for(lambda: it["status"] == "synced" and not a.touching)

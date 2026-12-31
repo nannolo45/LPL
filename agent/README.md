@@ -7,6 +7,8 @@ Runs on the PC where darktable is installed. It receives "Edit in darktable" fro
 
 From 0.4.0 on it updates itself and the darktable script (`docs/agent-self-update.md`); `"auto_update": false` in `agent.json` switches that off.
 
+It is in touch with LPL only while darktable is open (`docs/only-with-darktable.md`); `"only_with_darktable": false` keeps it online always.
+
 Files it uses:
 
 | | Windows | Linux |
