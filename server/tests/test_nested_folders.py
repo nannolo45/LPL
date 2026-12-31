@@ -104,7 +104,7 @@ def test_nesting_crud_and_cycle_guard(lib):
     assert tree(c)[0] == {g: None, do: None}
     assert {fr["label"] for fr in board(c, deep)["frames"]} == {t} and {fr["label"] for fr in board(c, root)["frames"]} == {a, b}
     flat_tidy(board(c, deep))
-    assert [p["id"] for p in board(c, deep)["items"]] == ids[0:2]
+    assert sorted(p["id"] for p in board(c, deep)["items"]) == sorted(ids[0:2])  # the board lists its photos in no set order
     # and back in: a group frame around what it had
     ok(c.post("/api/series-folders/%d/move" % deep, json={"parent_id": root, "before": s2[a]}))
     assert [la["label"] for la in ok(c.get("/api/series-folders/%d/strip" % root))["lanes"]] == [t, a, b]

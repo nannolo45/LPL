@@ -13,7 +13,7 @@
                              open    <image path>    (import if needed and show it in darkroom; first one is shown)
                              import  <image path>    (import only, so it is in the filmstrip)
                              reload  <image path>    (re-read its XMP, after LPL changed rating/labels/tags)
-                             move    <image path> <tab> <new path>   (darktable moves the photo and its XMPs there)
+                             refresh <image path> <tab> <version>   (its XMP was changed by an edit in another copy)
                              folder  <folder>        (show this folder in lighttable and the filmstrip)
                              forget  <image path>    (remove it from the darktable library)
     <bridge>/alive         timestamp written every few seconds, so the agent knows the bridge runs
@@ -201,42 +201,47 @@ local function show(img, folder)
   return false
 end
 
--- darktable moves the photo itself, so its library, the versions and their XMPs stay together. Whatever comes of it,
--- the new path then stands for this photo in the requests that follow.
-local function move(old, new)
-  local img = import(old)
-  if not img then status("could not move " .. short(old) .. ": not found") return end
-  local dir = new:match("^(.*)[/\\][^/\\]+$")
-  local ok, err = pcall(function() dt.database.move_image(img, dt.films.new(dir)) end)
-  known[norm(new)] = img
-  if ok and file_exists(new) then status("moved " .. short(new) .. " to " .. short(dir))
-  else status("could not move " .. short(old) .. ": " .. tostring(err)) end
-end
-
--- the agent moved the file while darktable was closed: take the entry (and its versions) at the old path out
-local function forget_moved(path)
+-- the photo's entry for version n (darktable's duplicates share the file)
+local function find_version(path, n)
   local dir, name = path:match("^(.*)[/\\]([^/\\]+)$")
-  if not dir then return end
-  local gone = {}
+  if not dir then return nil end
   for i = 1, #dt.films do
     local film = dt.films[i]
     if norm(film.path) == norm(dir) then
-      for k = 1, #film do if film[k].filename == name then table.insert(gone, film[k]) end end
+      for k = 1, #film do
+        if film[k].filename == name and film[k].duplicate_index == n then return film[k] end
+      end
     end
   end
-  for _, img in ipairs(gone) do pcall(function() dt.database.delete(img) end) end
+  return nil
+end
+
+local current = HOST.current  -- the photo open in the darkroom; after a swap: the one that was open before it
+HOST.current = nil
+
+-- the agent changed a sidecar because another copy of the photo (in another series' folder) was edited: read it again,
+-- also when that copy is open in the darkroom. Only darktable 5.8 and later can (before, it hangs on the photo the
+-- darkroom showed last), so the agent makes such copies only there.
+local function refresh(path, n)
+  if not file_exists(path) then return end
+  local img = find_version(path, n)
+  if not img then pcall(dt.database.import, path) return end  -- not in the library yet, or a new version
+  local xmp = path .. ".xmp"
+  if n > 0 then xmp = path:gsub("(%.[^./\\]+)$", string.format("_%02d%%1", n)) .. ".xmp" end
+  local ok, err = pcall(function() img:apply_sidecar(xmp) end)
+  status(ok and ("took over the edit of " .. short(path)) or ("could not read " .. short(xmp) .. ": " .. tostring(err)))
 end
 
 local function forget(path)
   local img = find_image(path)
   if not img then
     local f = io.open(path, "rb")  -- only look it up if the file is still there
-    if not f then forget_moved(path) return end
+    if not f then return end
     f:close()
     img = import(path)
     if not img then return end
   end
-  for k, v in pairs(known) do if v == img then known[k] = nil end end  -- a moved photo is known by two paths
+  known[norm(path)] = nil
   local ok = pcall(function() dt.database.remove(img) end)
   if not ok then pcall(function() dt.database.delete(img) end) end
 end
@@ -314,9 +319,9 @@ local function carry_out()
     elseif r.cmd == "reload" then
       local img = import(r.path)
       if img then reload_sidecar(img) end
-    elseif r.cmd == "move" then
-      local old, new = r.path:match("^(.-)\t(.+)$")
-      if old then move(old, new) end
+    elseif r.cmd == "refresh" then
+      local path, n = r.path:match("^(.-)\t(%d+)$")
+      if path then refresh(path, tonumber(n)) end
     elseif r.cmd == "folder" then
       folder = r.path
     elseif r.cmd == "forget" then
@@ -334,6 +339,9 @@ end
 local busy = false
 local last_tick = 0
 local rearm = nil  -- set by the loop below
+-- While darktable starts and loads its first photo, importing or changing the collection crashes it (5.4: a segfault
+-- every time). Requests wait until 3 seconds after that photo is shown (20 seconds after the start if none comes).
+local ready_at = HOST.loading and 0 or os.time() + 20
 
 -- previews LPL has this PC render with darktable-cli: a background job in darktable (bottom of the left panel)
 -- with a progress bar and Cancel, and a message when it ends
@@ -384,7 +392,7 @@ local function tick(from_activity)
   local now = os.time()
   if from_activity and rearm then pcall(rearm) end
   if from_activity and now - last_tick < 1 and #pending == 0 then return end
-  if busy then return end
+  if busy or now < ready_at then return end
   busy = true
   last_tick = now
   write_file(ALIVE, tostring(now))
@@ -397,21 +405,22 @@ end
 -- so a photo opens at once instead of waiting for the mouse to move over darktable's window
 _G.lpl_bridge_poke = function()
   status("woken by the agent")
+  last_tick = 0  -- there is a request, also when the last look was less than a second ago
   tick(true)
 end
 
 status("loaded in darktable " .. tostring(dt.configuration.version) .. ", Lua API " .. tostring(dt.configuration.api_version_string))
 write_file(ALIVE, tostring(os.time()))
+write_file(BRIDGE .. sep .. "darktable-version.txt", tostring(dt.configuration.version))
 
 -- leaving an image in darkroom (switching image or view) = finished editing it for now
-local current = HOST.current  -- after a swap: the photo that was open in the darkroom
-HOST.current = nil
 local ok_ev, err_ev = pcall(function()
   on_event(MODULE .. "_loaded", "darkroom-image-loaded", function(event, ...)
     local args = { ... }
     local img = args[#args]
     if current and img and current ~= img then export_done(current) end
     current = img
+    ready_at = math.min(ready_at, os.time() + 3)
     tick(true)
   end)
   on_event(MODULE .. "_view", "view-changed", function(event, old_view, new_view)
@@ -519,7 +528,10 @@ start_loop()
 
 -- backup: also check whenever you use darktable (hover, select, change collection), in case the loop stalls
 for _, ev in ipairs({ "mouse-over-image-changed", "selection-changed", "collection-changed", "pixelpipe-processing-complete" }) do
-  pcall(on_event, MODULE .. "_" .. ev, ev, function() tick(true) end)
+  pcall(on_event, MODULE .. "_" .. ev, ev, function()
+    if ev == "pixelpipe-processing-complete" then ready_at = math.min(ready_at, os.time() + 3) end
+    tick(true)
+  end)
 end
 
 -- what darktable's script manager needs to list, start and stop this script

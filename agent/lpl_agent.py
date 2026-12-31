@@ -39,9 +39,10 @@ import uuid
 import zipfile
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from xml.etree import ElementTree
 from queue import Empty, Queue
 
-VERSION = "0.5.1"  # 0.5.1 (31 Dec 2026): updates also with an expired certificate in Windows' store; setup: hosting switched off goes back to the NAS; 0.5.0 (31 Dec 2026): photos sent from a series lie together in a folder named after it (docs/edit-series.md); 0.4.0 (22 Dec 2026): updates itself and the darktable script (docs/agent-self-update.md); 0.3.4 (21 Dec 2026): darktable updated in place (5.8) is seen without restarting the agent; 0.3.3 (19 Dec 2026): a crash in a console window is shown and held, and logged; 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
+VERSION = "0.5.2"  # 0.5.2 (31 Dec 2026): a photo of two series lies in both folders, its edits kept the same in all copies; 0.5.1 (31 Dec 2026): updates also with an expired certificate in Windows' store; setup: hosting switched off goes back to the NAS; 0.5.0 (31 Dec 2026): photos sent from a series lie together in a folder named after it (docs/edit-series.md); 0.4.0 (22 Dec 2026): updates itself and the darktable script (docs/agent-self-update.md); 0.3.4 (21 Dec 2026): darktable updated in place (5.8) is seen without restarting the agent; 0.3.3 (19 Dec 2026): a crash in a console window is shown and held, and logged; 0.3.2 (19 Dec 2026): renders with the user's ICC profiles and watermarks; state.fingerprint; 0.3.1 (19 Dec 2026): shared styles: one failed upload no longer stops the rest, newest first, status in heartbeat; 0.3.0 (19 Dec 2026): renders full-size JPEGs for downloads (cap "full")
 # What this agent can do beyond the first protocol, announced in every heartbeat (docs/devices-stop-estimate.md):
 # batch = reports how far each edit job is; cancel = stops a job or leaves out photos when the heartbeat answer
 # says so; open = honours "open": false in an edit job (copy the photos, do not open darktable);
@@ -312,6 +313,37 @@ def prune_folders(d: Path) -> None:
         except OSError:
             return
         d = d.parent
+
+
+def link_or_copy(src: Path, dest: Path) -> None:
+    """The same RAW in another folder: a hard link (no extra space; darktable never writes a RAW), else a copy."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(str(dest) + ".part")
+    tmp.unlink(missing_ok=True)
+    try:
+        os.link(src, tmp)
+    except OSError:
+        shutil.copy2(src, tmp)
+    os.replace(tmp, dest)
+
+
+def write_whole(f: Path, data: bytes) -> None:
+    tmp = Path(str(f) + ".part")
+    tmp.write_bytes(data)
+    os.replace(tmp, f)
+
+
+def edit_signature(data: bytes) -> str:
+    """What a sidecar says, without what changes when darktable writes the same edit again (its time stamps).
+    Raises ElementTree.ParseError for a file that is only half written."""
+    h = hashlib.sha256()
+    for el in ElementTree.fromstring(data).iter():
+        name = el.tag if isinstance(el.tag, str) else ""
+        if name.endswith("_timestamp"):
+            continue
+        attrs = sorted((k, v) for k, v in el.attrib.items() if not k.endswith(("_timestamp", "xmptk")))
+        h.update(repr((name, attrs, (el.text or "").strip())).encode("utf-8"))
+    return h.hexdigest()
 
 
 # ------------------------------------------------------------------ versions (R17)
@@ -2227,6 +2259,11 @@ class Agent:
         for it in self.items.values():  # whatever was under way when the agent stopped is not any more
             it.pop("step", None)
             it.pop("progress", None)
+            to = it.pop("move_to", None)  # 0.5.0 moved photos instead of copying them: one it was still waiting for
+            if to and Path(to).is_file() and not Path(it["local_path"]).exists():
+                it["local_path"] = to
+        self.mirror_lock = threading.RLock()
+        self._woken = 0.0
 
     def save(self):
         with self.lock:
@@ -2472,58 +2509,122 @@ class Agent:
     def local_path(self, pid: str, filename: str, folder: Path = None) -> Path:
         return (folder or WORK) / ("%s_%s" % (pid, filename))
 
-    def move_to(self, it: dict, folder: Path) -> Path:
-        """Put a photo that is here already into another folder of the working set. While darktable runs, darktable
-        moves it itself (the bridge's "move"), so its library stays right, and settle() sees when it has; otherwise the
-        files are renamed here. Returns the path to open."""
-        self.settle(it)
-        old, new = Path(it["local_path"]), folder / Path(it["local_path"]).name
-        if old == new:
-            it.pop("move_to", None)
-            return old
-        if new.exists():
-            return old
-        if darktable_running():
-            if not bridge_alive():
-                return old  # nobody to ask: it stays where it is, and opens from there
-            folder.mkdir(parents=True, exist_ok=True)
-            it["move_to"] = str(new)
-            self.bridge.add("move", "%s\t%s" % (old, new))
-            return new
-        done = []
-        try:
-            folder.mkdir(parents=True, exist_ok=True)
-            for f in [old, Path(str(old) + ".xmp")] + list(local_versions(old).values()):
-                if f.is_file():
-                    os.replace(f, folder / f.name)
-                    done.append(f)
-        except OSError as e:
-            log.warning("could not move %s to %s: %s", old, folder, e)
-            for f in done:
-                os.replace(folder / f.name, f)
-            prune_folders(folder)
-            return old
-        it["local_path"] = str(new)
-        it.pop("move_to", None)
-        prune_folders(old.parent)
-        self.bridge.add("forget", old)  # darktable's library may still list it at its old place
-        return new
+    # --- one photo in several folders (docs/edit-series.md): it["local_path"] is the copy that talks to LPL,
+    # it["copies"] the others; it["agreed"] = {sidecar name: signature} and it["seen"] = {path: mtime} as of the last mirror()
+    @staticmethod
+    def places(it: dict) -> list:
+        return [Path(it["local_path"])] + [Path(p) for p in it.get("copies") or []]
 
-    def settle(self, it: dict) -> None:
-        """Has darktable carried out a move it was asked for? Then the photo is at its new place."""
-        with self.lock:
-            to = it.get("move_to")
-            old = Path(it["local_path"])
-            if not to or old.exists() or not Path(to).is_file():
-                return
-            new = Path(to)
-            for f in [Path(str(old) + ".xmp")] + list(local_versions(old).values()):  # a sidecar darktable did not know
-                if f.is_file() and not (new.parent / f.name).exists():
-                    os.replace(f, new.parent / f.name)
-            it["local_path"] = to
-            it.pop("move_to", None)
-            prune_folders(old.parent)
+    def can_share(self) -> bool:
+        """Several copies of one photo need darktable 5.8: older ones cannot take over an edit made in another copy
+        (they hang, or go on from the old edit and overwrite the new one)."""
+        try:  # the darktable that runs says so itself; there may be several on the PC
+            running = (BRIDGE / "darktable-version.txt").read_text(encoding="utf-8")
+        except OSError:
+            running = ""
+        text = running if running and bridge_alive() else darktable_version(self.cfg) or running
+        m = re.search(r"(\d+)\.(\d+)", text)
+        return bool(m) and (int(m.group(1)), int(m.group(2))) >= (5, 8)
+
+    def place_for(self, pid: str, it: dict, folder: Path, add: bool) -> Path:
+        """The photo's copy in this folder, made now if `add` and there is none; else a copy it has already."""
+        self.mirror(pid)
+        first = Path(it["local_path"])
+        dest = folder / first.name
+        if dest in self.places(it) or not add:
+            return dest if dest in self.places(it) else first
+        if not self.can_share():
+            log.info("%s stays in %s: copies need darktable 5.8", first.name, first.parent)
+            self.message = "%s stays in the folder “%s”: a copy in every series needs darktable 5.8 or later." % (it.get("filename"), first.parent.name)
+            return first
+        try:
+            with self.mirror_lock:
+                link_or_copy(first, dest)
+                it.setdefault("copies", []).append(str(dest))
+            self.mirror(pid)  # its XMP and versions
+        except OSError as e:
+            log.warning("could not copy %s to %s: %s", first, folder, e)
+            self.message = "Could not put %s into %s: %s" % (it.get("filename"), folder.name, e)
+            return first
         self.save()
+        return dest
+
+    def mirror(self, pid: str) -> None:
+        """Keep the sidecars of a photo's copies the same. The copy edited last wins; an edit made in another copy since
+        they last agreed is not lost: it becomes a version of the photo. A copy whose photo was deleted is let go."""
+        it = self.items.get(pid)
+        if not it or not it.get("copies"):
+            return
+        with self.mirror_lock:
+            here = [p for p in self.places(it) if p.is_file()]
+            if not here:
+                return
+            if [str(p) for p in here] != [it["local_path"]] + it["copies"]:
+                it["local_path"], it["copies"] = str(here[0]), [str(p) for p in here[1:]]
+            agreed, seen = it.setdefault("agreed", {}), it.setdefault("seen", {})
+            base = here[0].name + ".xmp"
+            names = {base} | {f.name for p in here for f in local_versions(p).values()} | set(agreed)
+            changed = False
+            for name in sorted(names, key=lambda n: (n != base, n)):
+                changed = self._mirror_one(it, here, name, name == base, agreed, seen) or changed
+            if changed:
+                self.save()
+
+    def _mirror_one(self, it, here, name, is_base, agreed, seen) -> bool:
+        files = [p.parent / name for p in here]
+        there = {f: f.stat().st_mtime for f in files if f.is_file()}
+        if len(there) == len(files) and name in agreed and all(seen.get(str(f)) == m for f, m in there.items()):
+            return False
+        found = []  # (mtime, signature, content) of every copy whose edit is not the agreed one
+        try:
+            for f, m in there.items():
+                data = f.read_bytes()
+                sig = edit_signature(data)
+                if sig != agreed.get(name):
+                    found.append((m, sig, data))
+        except (OSError, ElementTree.ParseError):
+            return False  # being written: next time
+        if not found:
+            if not is_base and files[0] not in there:  # the version was deleted in LPL
+                for f in there:
+                    f.unlink()
+                agreed.pop(name, None)
+                for f in files:
+                    seen.pop(str(f), None)
+                return True
+            if not there:
+                return False
+            sig, data = agreed[name], next(iter(there)).read_bytes()
+        else:
+            found.sort(key=lambda x: x[0])
+            _, sig, data = found[-1]
+            others = {x[1]: x[2] for x in found[:-1] if x[1] != sig}
+            for older in others.values() if name in agreed else ():
+                n = max([0] + [k for p in here for k in local_versions(p)]) + 1
+                write_whole(version_file(here[0], n), older)
+                log.info("%s was edited in two folders: the older edit is kept as version %d", it.get("filename"), n)
+                self.message = "%s was edited in two folders: the older edit is kept as version %d" % (it.get("filename"), n)
+        m = _VERSION_NAME.match(name)
+        n = 0 if is_base or not m else int(m.group(2))
+        for p, f in zip(here, files):
+            if f not in there or edit_signature(f.read_bytes()) != sig:
+                write_whole(f, data)
+                if f in there or not is_base:  # darktable may know this copy: read it again
+                    self.bridge.add("refresh", "%s\t%d" % (p, n))
+            seen[str(f)] = f.stat().st_mtime
+        agreed[name] = sig
+        return True
+
+    def copy_files(self, it: dict) -> list:
+        """Everything on this PC that belongs to a photo, in all its folders (the RAWs last)."""
+        ps = self.places(it)
+        return [f for p in ps for f in [Path(str(p) + ".xmp"), Path(str(p) + ".part")] + list(local_versions(p).values())] + ps
+
+    def forget_in_darktable(self, it: dict) -> None:
+        for p in self.places(it):
+            self.bridge.add("forget", p)
+        self.bridge.flush()
+        time.sleep(1.5)
 
     RENDER_BATCH = 6      # photos per darktable-cli run
     RENDER_AHEAD = 8      # photos downloaded ahead of the one being rendered
@@ -2834,12 +2935,11 @@ class Agent:
             with self.lock:
                 it = self.items.get(pid)
             if it:
-                self.settle(it)
+                self.mirror(str(pid))
             if it and Path(it["local_path"]).is_file() and it.get("status") != "downloading" and not copy_failed(it):
                 self.refresh_versions(str(pid), it)
-                # several photos sent together end up together; one photo opened again stays in the folder it is in
-                together = folder != WORK and len(ids) > 1
-                opened.append(self.move_to(it, folder) if together else Path(it["local_path"]))
+                # several photos sent together lie together; one photo opened again gets no new copy
+                opened.append(self.place_for(str(pid), it, folder, folder != WORK and len(ids) > 1))
                 self._mark(b, "present", pid)
                 continue
             try:
@@ -2918,7 +3018,7 @@ class Agent:
         for pid in ids:
             it = self.items.get(pid)
             if it:
-                self.settle(it)
+                self.mirror(str(pid))
             if it and Path(it["local_path"]).is_file():
                 paths.append(Path(it["local_path"]))
             else:
@@ -2958,7 +3058,7 @@ class Agent:
             self.bridge.add("folder", paths[0].parent)
         with self.lock:  # the first one is opened in the darkroom; the others are imported and wait to be opened
             for it in self.items.values():
-                if it["status"] in ("opening", "ready") and str(paths[0]) in (it["local_path"], it.get("move_to")):
+                if it["status"] in ("opening", "ready") and paths[0] in self.places(it):
                     it["status"] = "editing"
                 elif it["status"] == "opening":
                     it["status"] = "ready"
@@ -2968,6 +3068,7 @@ class Agent:
         it = self.items.get(pid)
         if not it:
             return
+        self.mirror(pid)
         xmp = Path(it["local_path"] + ".xmp")
         sent_preview = False
         if preview is not None and preview.is_file():
@@ -3010,6 +3111,7 @@ class Agent:
             it.update(status="error", error="sync failed: %s" % e)
         finally:
             self.step(it)
+        self.mirror(pid)  # LPL may have merged newer ratings or versions into the copy that was sent
         self.save()
 
     # --- versions (R17): only with a server that lists them (it["versions"] is None otherwise: as before)
@@ -3100,21 +3202,16 @@ class Agent:
         self.sync(pid)
         if it["status"] == "error":
             return
-        self.settle(it)
-        p = Path(it["local_path"])
         if darktable_running():
-            self.bridge.add("forget", p)
-            self.bridge.flush()
-            time.sleep(1.5)
-            self.settle(it)  # a move that was still waiting came first
-            p = Path(it["local_path"])
+            self.forget_in_darktable(it)
         try:
-            for f in [Path(str(p) + ".xmp"), p] + list(local_versions(p).values()):
+            for f in self.copy_files(it):
                 if f.exists():
                     f.unlink()
             with self.lock:
                 self.items.pop(pid, None)
-            prune_folders(p.parent)
+            for p in self.places(it):
+                prune_folders(p.parent)
         except OSError as e:
             it.update(status="error", error="could not delete local copy (still open in darktable?): %s" % e)
         self.save()
@@ -3128,20 +3225,15 @@ class Agent:
             return
         if mode == "failed" and not copy_failed(it):
             return
-        self.settle(it)
         if mode != "keep":
-            p = Path(it["local_path"])
             if mode == "discard" and darktable_running():
-                self.bridge.add("forget", p)
-                self.bridge.flush()
-                time.sleep(1.5)
-                self.settle(it)
-                p = Path(it["local_path"])
+                self.forget_in_darktable(it)
             try:
-                for f in [Path(str(p) + ".xmp"), p, Path(str(p) + ".part")] + list(local_versions(p).values()):
+                for f in self.copy_files(it):
                     if f.exists():
                         f.unlink()
-                prune_folders(p.parent)
+                for p in self.places(it):
+                    prune_folders(p.parent)
             except OSError as e:
                 it.update(status="error", error="could not delete local copy (still open in darktable?): %s" % e)
                 self.save()
@@ -3152,8 +3244,12 @@ class Agent:
 
     # --- watching
     def watch(self):
-        for it in list(self.items.values()):
-            self.settle(it)
+        for pid in list(self.items):
+            self.mirror(pid)
+        # a darktable that was just started takes requests only once its first photo is there: wake it until then
+        if time.time() - _last_launch[0] < 60 and time.time() - self._woken > 4 and bridge_alive():
+            self._woken = time.time()
+            poke_darktable()
         outbox = BRIDGE / "outbox"
         for marker in list(outbox.glob("*.done")):
             try:
@@ -3165,7 +3261,7 @@ class Agent:
                 Path(target).resolve().relative_to(WORK.resolve())
             except ValueError:
                 continue  # belongs to the local library, which handles it itself
-            pid = next((k for k, it in self.items.items() if Path(it["local_path"]).name == name or it["local_path"] == target), None)
+            pid = next((k for k, it in self.items.items() if Path(it["local_path"]).name == name or target in [str(p) for p in self.places(it)]), None)
             jpg = outbox / (name + ".jpg")
             if pid:
                 self.sync(pid, force=True, preview=jpg)
