@@ -1633,7 +1633,7 @@ def _file_sha256(p) -> tuple:
 @app.get("/api/photos/{pid}/checkout")
 def checkout(pid: int, agent: str = ""):
     """What an agent needs to take a photo. With agent=<id> whose heartbeat caps contain "versions" the answer also
-    lists the versions (R17); for everyone else it is exactly what it was."""
+    lists the versions (R17). Any agent's answer also names the series the photo is in (`series_places`)."""
     r = photo_row(pid)
     out = {"id": pid, "relpath": r["relpath"], "filename": r["filename"], "size": r["size"], "mtime": r["mtime"],
            "meta_mtime": r["meta_mtime"], "server_time": time.time()}
@@ -1642,6 +1642,8 @@ def checkout(pid: int, agent: str = ""):
         out["sha256"], out["size"] = _file_sha256(p)   # of the file on disk, so a download can be checked
     except OSError:
         pass   # file missing: the old answer (the app finds out at /original)
+    if agent:
+        out["series_places"] = sendplace.series_places(db.conn(), [pid])[pid]
     if agent and "versions" in transfers.caps_of(db.conn(), agent[:80]):
         vs = [{"n": v["n"], "name": v["name"], "mtime": v["mtime"], "size": v["size"], "has_file": v["has_file"]}
               for v in versions.list_versions(pid)]
@@ -1650,6 +1652,16 @@ def checkout(pid: int, agent: str = ""):
         out["next"] = versions.next_n(pid)
         versions.record_checkout(agent[:80], pid, [v["n"] for v in vs])
     return out
+
+
+@app.post("/api/photos/series-places")
+def photos_series_places(body: Dict[str, Any] = Body(...)):
+    """{"ids": [...]} -> {"places": {"<id>": [[name, ...], ...]}}: the series each photo is in now, for an app that holds
+    the photos and files them by series (at most 2000 ids)."""
+    ids = body.get("ids")
+    if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids) or len(ids) > 2000:
+        raise HTTPException(400, "ids must be a list of at most 2000 photo ids")
+    return {"places": sendplace.series_places(db.conn(), list(dict.fromkeys(ids)))}
 
 
 @app.get("/api/photos/{pid}/original")

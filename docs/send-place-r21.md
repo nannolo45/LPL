@@ -34,3 +34,15 @@ NAS folder or a number:
   strips), not the folder or series the Strip view was opened from.
 - The place was lost in the app (darktable-android P9g): its own hand-off after a job had copied the photos noted an empty
   place, which dropped the job's place.
+
+## Every series a photo is in (2 Jan 2027)
+Owner: photos edited in darktable on the phone did not land in their own series folder. The single place of the last send was
+not enough: a photo in two series moved to the last one sent, a series folder sent as a whole put all its photos in that
+folder instead of their own series, and a photo sent from a library folder never showed in its series.
+- Server: `GET /api/photos/{id}/checkout?agent=…` also answers `"series_places": [["Grecia","Athens","Bnw","02"], …]`, the
+  series the photo is in now (names cleaned as `place`), and `POST /api/photos/series-places {"ids":[…]}` answers the same for
+  photos the phone holds already: `{"places": {"12": [[…], …]}}` (at most 2000 ids).
+- App: shows the photo in the folder of each of those series, and in the place it was sent from when that is somewhere else.
+  One file on the phone, so an edit is the same in every folder. Asked again when the app opens, comes back to the screen or
+  gets a job, so a photo added to a series, or a renamed series, follows. An older server: the last send's place, as before.
+- Web: the board's "Edit on this phone" names the series the selected photos are in, not the folder whose board it is.

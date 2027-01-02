@@ -54,3 +54,28 @@ def test_stale_stored_caps_do_not_hide_the_place(client):
     client.post("/api/jobs", json={"kind": "edit", "agent_id": a["id"], "payload": {"ids": [6], "place": ["2026", "2026-11-28_Safelight"]}})
     jobs = beat(client, a, caps=["batch", "place"])["jobs"]
     assert jobs[0]["payload"]["place"] == ["2026", "2026-11-28_Safelight"]
+
+
+def test_series_places_name_every_series_a_photo_is_in(client):
+    """The phone app files a photo under each series it belongs to, however it was sent."""
+    a, b, c = client.post("/api/photos/ids", json={"sort": [{"f": "name", "d": "asc"}], "filters": {}, "seed": 1}).json()["ids"][:3]
+    top = client.post("/api/series-folders", json={"name": "Places top"}).json()["id"]
+    sub = client.post("/api/series-folders", json={"name": "Places sub", "parent_id": top}).json()["id"]
+    one = client.post("/api/series", json={"name": "Places: one", "ids": [a, b], "folder_id": sub}).json()["id"]
+    two = client.post("/api/series", json={"name": "Places walk/evening", "ids": [b]}).json()["id"]
+
+    def places(*ids):
+        r = client.post("/api/photos/series-places", json={"ids": list(ids)})
+        assert r.status_code == 200
+        return r.json()["places"]
+    try:
+        mine = [["Places top", "Places sub", "Places_ one"], ["Places walk", "evening"]]
+        got = places(a, b, c, 999999)
+        ours = lambda ps: [p for p in ps if p[0].startswith("Places")]
+        assert ours(got[str(a)]) == mine[:1] and ours(got[str(b)]) == mine and ours(got[str(c)]) == [] and got["999999"] == []
+        # the photo's own checkout says the same to an agent, and nothing new to anyone else
+        assert ours(client.get(f"/api/photos/{b}/checkout?agent=android-x").json()["series_places"]) == mine
+        assert "series_places" not in client.get(f"/api/photos/{b}/checkout").json()
+        assert client.post("/api/photos/series-places", json={"ids": "1"}).status_code == 400
+    finally:
+        client.delete(f"/api/series/{two}"); client.delete(f"/api/series/{one}"); client.delete(f"/api/series-folders/{top}")
