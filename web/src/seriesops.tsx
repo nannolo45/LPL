@@ -117,7 +117,6 @@ export function useSeriesOps() {
   const download = async (getIds: () => number[] | Promise<number[]>, name: string, kind: DownloadKind, device?: FullDevice) => {
     try {
       const ids = await getIds()
-      if (kind !== 'full' && ids.length > 1) s.toast(`Downloading ${ids.length} photos of “${name}”…`)
       await downloadSeries(ids, name, kind, s.toast, device)
     } catch (e) { fail(e) }
   }

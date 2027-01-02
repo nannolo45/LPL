@@ -169,7 +169,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [])
   // a message from code outside React (download.ts: a download link that could not be made)
   useEffect(() => {
-    const on = (e: Event) => toast(String((e as CustomEvent).detail || ''))
+    const on = (e: Event) => {  // detail: the message, or { msg, act } (a zip being prepared: its Stop button)
+      const d = (e as CustomEvent).detail
+      if (d && typeof d === 'object') toast(String(d.msg || ''), d.act || undefined)
+      else toast(String(d || ''))
+    }
     window.addEventListener('lpl-toast', on)
     return () => window.removeEventListener('lpl-toast', on)
   }, [toast])
