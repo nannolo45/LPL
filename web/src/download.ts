@@ -100,15 +100,17 @@ export async function downloadFull(ids: number[], toast: (m: string) => void, op
     const n = ids.length - r.ready.length, about = r.job.estimate?.text
     const who = device && !device.nas ? device.name : 'The NAS'
     toast(`${who} is rendering ${n} full-size JPEG${n > 1 ? 's' : ''}${about && about !== `on ${device?.name}` ? ` (${about})` : ''}. The download starts when ${n > 1 ? 'they are' : 'it is'} ready.`)
-    let failed = 0
+    let failed = 0, stopped = false
     for (const jid of r.jobs) {
       for (;;) {
         await new Promise(res => setTimeout(res, 3000))
         let st: { status: string; failed: number }
         try { st = await call('GET', `/api/download/jobs/${jid}`) } catch { continue }
-        if (DONE.includes(st.status)) { failed += st.failed || (st.status === 'done' ? 0 : 1); break }
+        if (DONE.includes(st.status)) { failed += st.failed || (st.status === 'done' ? 0 : 1); stopped ||= st.status === 'stopped'; break }
       }
     }
+    // 2 Jan 2027: Tom stopped a slow render and still got a zip of what was done by then. Stopped means no download.
+    if (stopped) { toast(`Rendering stopped: nothing was downloaded`); return }
     if (failed && failed >= n && !r.ready.length) { toast(`${who} could not render the full-size JPEG` + (n > 1 ? 's' : '') + ': see the Devices page.'); return }
   }
   downloadPhotos(ids, 'full', opts)
