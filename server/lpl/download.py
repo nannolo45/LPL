@@ -7,45 +7,28 @@ GET  /api/download?ids=1,2&kind=...  a zip; POST takes the same fields as a form
 kind: "original" (the file on the NAS, with its darktable sidecars .xmp), "jpeg" (the large previews) or "full" (the
 edit at full resolution, exported by the NAS worker: POST /api/download/full first renders the photos that have no
 up-to-date one, then the client downloads when that job ends). The zip is
-streamed as it is written (stored, not compressed: photos do not compress), so the download starts at once and
-nothing is staged on the NAS. Photos whose file or preview is missing are listed in a MISSING.txt in the zip."""
+laid out in advance (zipper.py, 2 Jan 2027: each file's CRC first, with progress, then a download with an exact size
+that can be resumed; stored, not compressed: photos do not compress); nothing is staged on the NAS. Photos whose
+file or preview is missing are listed in a MISSING.txt in the zip."""
 import json
+import logging
 import secrets
 import threading
 import time
 from typing import Iterator, List, Optional, Tuple
 from pathlib import Path
 from urllib.parse import parse_qs
-import zipfile
 
 from fastapi import APIRouter, Body, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
-from . import db, media, scanner, versions
+from . import db, media, scanner, versions, zipper
 from .config import config
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 CHUNK = 1 << 20
 MAX_IDS = 20000
-
-
-class _Sink:
-    """A write-only file for ZipFile: it keeps what was written until the generator takes it."""
-
-    def __init__(self):
-        self.buf = bytearray()
-
-    def write(self, b) -> int:
-        self.buf += b
-        return len(b)
-
-    def flush(self):
-        pass
-
-    def take(self) -> bytes:
-        out = bytes(self.buf)
-        self.buf.clear()
-        return out
 
 
 def _row(pid: int):
@@ -234,30 +217,6 @@ def _files(ids: List[int], kind: str, numbered: bool = False) -> Tuple[List[Tupl
     return out, missing
 
 
-def _stream(files: List[Tuple[Path, str]], missing: List[str]) -> Iterator[bytes]:
-    sink = _Sink()
-    with zipfile.ZipFile(sink, "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
-        for path, name in files:
-            try:
-                st = path.stat()
-                zi = zipfile.ZipInfo(name, time.localtime(max(st.st_mtime, 315532800))[:6])
-                zi.compress_type = zipfile.ZIP_STORED
-                with path.open("rb") as src, zf.open(zi, "w", force_zip64=True) as dst:
-                    while True:
-                        b = src.read(CHUNK)
-                        if not b:
-                            break
-                        dst.write(b)
-                        if len(sink.buf) >= CHUNK:
-                            yield sink.take()
-            except OSError as e:
-                missing.append("%s: %s" % (name, e.strerror or e))
-            yield sink.take()
-        if missing:
-            zf.writestr("MISSING.txt", "These could not be added:\n" + "\n".join(missing) + "\n")
-    yield sink.take()
-
-
 def _ids(raw: str) -> List[int]:
     ids: List[int] = []
     seen = set()
@@ -269,7 +228,40 @@ def _ids(raw: str) -> List[int]:
     return ids[:MAX_IDS]
 
 
-def _zip(ids: List[int], kind: str, name: str, numbered: bool = False):
+def _entries(files: List[Tuple[Path, str]], missing: List[str]) -> list:
+    ents: list = []
+    for path, name in files:
+        try:
+            path.stat()
+            ents.append((path, name))
+        except OSError as e:
+            missing.append("%s: %s" % (name, e.strerror or e))
+    if missing:
+        ents.append((("These could not be added:\n" + "\n".join(missing) + "\n").encode("utf-8"), "MISSING.txt"))
+    return ents
+
+
+def _range(header: Optional[str], size: int) -> Optional[Tuple[int, int]]:
+    """A single "bytes=a-b" / "bytes=a-" / "bytes=-n" range; None: the whole file. ValueError: unsatisfiable."""
+    if not header or not header.startswith("bytes=") or "," in header:
+        return None
+    a, _, b = header[6:].strip().partition("-")
+    try:
+        if a == "":
+            n = int(b)
+            if n <= 0:
+                raise ValueError
+            return max(0, size - n), size - 1
+        start = int(a)
+        end = int(b) if b else size - 1
+    except ValueError:
+        return None
+    if start >= size or start > end:
+        raise ValueError("range")
+    return start, min(end, size - 1)
+
+
+def _zip(ids: List[int], kind: str, name: str, numbered: bool = False, request: Optional[Request] = None):
     if kind not in ("original", "jpeg", "full"):
         raise HTTPException(400, "kind must be original, jpeg or full")
     if not ids:
@@ -281,14 +273,32 @@ def _zip(ids: List[int], kind: str, name: str, numbered: bool = False):
         return FileResponse(files[0][0], media_type="image/jpeg", filename=files[0][1])
     zname = _zip_name(ids, kind, name)
     from urllib.parse import quote
-    return StreamingResponse(_stream(files, missing), media_type="application/zip",
-                             headers={"Content-Disposition": "attachment; filename*=UTF-8''%s" % quote(zname),
-                                      "Cache-Control": "no-store"})
+    try:
+        lay = zipper.Layout(_entries(files, missing))   # reads what the preparing step has not (CRCs are cached)
+    except OSError as e:
+        raise HTTPException(409, "a file changed while the zip was made: start the download again (%s)" % e)
+    headers = {"Content-Disposition": "attachment; filename*=UTF-8''%s" % quote(zname), "Cache-Control": "no-store",
+               "Accept-Ranges": "bytes", "ETag": lay.etag}
+    rng = None
+    if request is not None:
+        ir = request.headers.get("if-range")
+        if not ir or ir == lay.etag:
+            try:
+                rng = _range(request.headers.get("range"), lay.size)
+            except ValueError:
+                return Response(status_code=416, headers={"Content-Range": "bytes */%d" % lay.size, **headers})
+        if request.method == "HEAD":
+            return Response(status_code=200, headers={**headers, "Content-Length": str(lay.size)}, media_type="application/zip")
+    if rng is None:
+        return StreamingResponse(lay.read(), media_type="application/zip", headers={**headers, "Content-Length": str(lay.size)})
+    a, b = rng
+    return StreamingResponse(lay.read(a, b), status_code=206, media_type="application/zip",
+                             headers={**headers, "Content-Length": str(b - a + 1), "Content-Range": "bytes %d-%d/%d" % (a, b, lay.size)})
 
 
 @router.get("/api/download")
-def download_get(ids: str = "", kind: str = "original", name: str = "", numbered: str = ""):
-    return _zip(_ids(ids), kind, name, numbered in ("1", "true"))
+def download_get(request: Request, ids: str = "", kind: str = "original", name: str = "", numbered: str = ""):
+    return _zip(_ids(ids), kind, name, numbered in ("1", "true"), request)
 
 
 @router.post("/api/download")
@@ -296,15 +306,17 @@ async def download_post(request: Request):
     """A plain form post (application/x-www-form-urlencoded), so the browser saves the answer as a file."""
     q = parse_qs((await request.body()).decode("utf-8", "replace"))
     first = lambda k, d="": (q.get(k) or [d])[0]  # noqa: E731
-    return _zip(_ids(",".join(q.get("ids") or [])), first("kind", "original"), first("name"), first("numbered") in ("1", "true"))
+    return _zip(_ids(",".join(q.get("ids") or [])), first("kind", "original"), first("name"), first("numbered") in ("1", "true"),
+                request)
 
 
 # ---------------------------------------------------------------- download links (19 Dec 2026)
 # A zip used to come from a form POST. Firefox on Android hands the download to its download manager, which fetches
 # the URL again as a plain GET, without the form: "download failed" (LPL saw only a 400). So the page asks for a link
 # first and the browser downloads that with a GET. The link's secret is its own authorisation (the download manager
-# may not send the login cookie); it lasts an hour and can be fetched again (a retry, a second try on the phone).
-LINK_TTL = 3600
+# may not send the login cookie); it lasts a day and can be fetched again (a retry, a resumed download on the phone).
+# 2 Jan 2027: a zip's link first prepares it (each file's CRC, prep_of says how far), then the page starts the download.
+LINK_TTL = 24 * 3600
 _links: dict = {}
 _links_lock = threading.Lock()
 
@@ -315,8 +327,53 @@ def make_link(ids: List[int], kind: str, name: str, numbered: bool) -> str:
     with _links_lock:
         for k in [k for k, v in _links.items() if v["until"] < now]:
             del _links[k]
-        _links[tok] = {"ids": ids, "kind": kind, "name": name, "numbered": numbered, "until": now + LINK_TTL}
+        for k, v in _links.items():   # a new download of the same photos makes the old preparation pointless
+            if v.get("ids") == ids and v.get("stop") is not None:
+                v["stop"].set()
+        link = {"ids": ids, "kind": kind, "name": name, "numbered": numbered, "until": now + LINK_TTL,
+                "prep": {"state": "ready"}, "stop": None}
+        _links[tok] = link
+    if not (kind == "full" and len(ids) == 1) and len(ids) > 0:
+        link["stop"] = threading.Event()
+        link["prep"] = {"state": "preparing", "files": 0, "files_done": 0, "bytes": 0, "bytes_done": 0}
+        threading.Thread(target=_prepare, args=(link,), daemon=True, name="zip-prep").start()
     return tok
+
+
+def _prepare(link: dict) -> None:
+    """Read every file of the zip once for its CRC (zipper caches it), so the download can say its size and start at
+    once; link["prep"] says how far it is."""
+    pr = link["prep"]
+    try:
+        files, missing = _files(link["ids"], link["kind"], link["numbered"])
+        sizes = []
+        for path, _ in files:
+            try:
+                sizes.append(path.stat().st_size)
+            except OSError:
+                sizes.append(0)
+        pr.update(files=len(files), bytes=sum(sizes))
+        for (path, _), sz in zip(files, sizes):
+            base = pr["bytes_done"]
+            got = [0]
+
+            def tick(n):
+                got[0] += n
+                pr["bytes_done"] = base + min(got[0], sz)
+            try:
+                zipper.crc_of(path, tick, link["stop"])
+            except InterruptedError:
+                pr.update(state="stopped")
+                return
+            except OSError:
+                pass   # it goes in MISSING.txt when the zip is made
+            pr["bytes_done"] = base + sz
+            pr["files_done"] += 1
+        lay = zipper.Layout(_entries(files, missing))
+        pr.update(state="ready", size=lay.size)
+    except Exception as e:  # noqa: BLE001
+        log.exception("zip preparation")
+        pr.update(state="failed", error=str(e))
 
 
 def link_of(tok: str) -> Optional[dict]:
@@ -343,15 +400,34 @@ def download_link(body: dict = Body(...)):
     name = str(body.get("name") or "")
     tok = make_link(ids, kind, name, bool(body.get("numbered")))
     from urllib.parse import quote
-    return {"url": "/api/download/t/%s/%s" % (tok, quote(_zip_name(ids, kind, name)))}
+    return {"url": "/api/download/t/%s/%s" % (tok, quote(_zip_name(ids, kind, name))), "token": tok,
+            "prep": dict(link_of(tok)["prep"])}
 
 
-@router.get("/api/download/t/{tok}/{fname}")
-def download_by_link(tok: str, fname: str = ""):
+@router.get("/api/download/prep/{tok}")
+def download_prep(tok: str):
+    """How far the zip behind a link is prepared: {state: preparing|ready|failed|stopped, files, files_done, bytes,
+    bytes_done, size (when ready), error}."""
+    v = link_of(tok)
+    if v is None:
+        raise HTTPException(404, "this download has expired: start it again")
+    return dict(v["prep"])
+
+
+@router.post("/api/download/prep/{tok}/stop")
+def download_prep_stop(tok: str):
+    v = link_of(tok)
+    if v is not None and v.get("stop") is not None:
+        v["stop"].set()
+    return {"ok": True}
+
+
+@router.api_route("/api/download/t/{tok}/{fname}", methods=["GET", "HEAD"])
+def download_by_link(request: Request, tok: str, fname: str = ""):
     v = link_of(tok)
     if v is None:
         raise HTTPException(404, "this download link has expired: start the download again in LPL")
-    return _zip(v["ids"], v["kind"], v["name"], v["numbered"])
+    return _zip(v["ids"], v["kind"], v["name"], v["numbered"], request)
 
 
 @router.post("/api/download/full")

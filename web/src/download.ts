@@ -4,6 +4,7 @@
 // as LPL shows it, with its edits, at preview size; "full": the edit at full resolution, exported by the NAS worker
 // (rendered first when there is no up-to-date one: the download starts when that job ends).
 import { call } from './api'
+import { gb, Prep, prepText } from './downloadtext'
 
 export type DownloadKind = 'original' | 'jpeg' | 'full'
 
@@ -39,14 +40,31 @@ export function downloadPhotos(ids: number[], kind: DownloadKind, opts: ZipOpts 
   }
   // several: ask for a GET link to the zip, then download that. (A form post failed on Android: Firefox's download
   // manager fetches the URL again as a GET, without the form.) Opened by a link click, so no page is left behind.
-  call<{ url: string }>('POST', '/api/download/link', { ids, kind, name: opts.name, numbered: !!opts.numbered })
-    .then(r => {
+  // 2 Jan 2027: the server first reads every file once (the zip's size and checksums), with progress shown here;
+  // the download then has an exact size, so the phone's download manager shows progress and resumes a dropped
+  // connection instead of keeping half a zip.
+  call<{ url: string; token: string; prep: Prep }>('POST', '/api/download/link', { ids, kind, name: opts.name, numbered: !!opts.numbered })
+    .then(async r => {
+      const title = opts.name || `${ids.length} photos`
+      let st = r.prep, stopped = false
+      const stop = { label: 'Stop', run: () => { stopped = true; call('POST', `/api/download/prep/${r.token}/stop`).catch(() => {}) } }
+      while (st.state === 'preparing' && !stopped) {
+        say(prepText(title, st), stop)
+        await new Promise(res => setTimeout(res, 800))
+        try { st = await call<Prep>('GET', `/api/download/prep/${r.token}`) } catch (e: any) { say('Download failed: ' + (e?.message || e)); return }
+      }
+      if (stopped || st.state === 'stopped') { say(`Download of “${title}” stopped`); return }
+      if (st.state === 'failed') { say(`Download failed: ${st.error || 'the zip could not be made'}`); return }
+      say(`Downloading “${title}”${st.size ? ` (${gb(st.size)})` : ''}: the browser or the phone's notification shows how far it is`)
       const a = document.createElement('a')
       a.href = r.url; a.download = ''
       document.body.appendChild(a); a.click(); a.remove()
     })
-    .catch((e: any) => { window.dispatchEvent(new CustomEvent('lpl-toast', { detail: 'Download failed: ' + (e?.message || e) })) })
+    .catch((e: any) => { say('Download failed: ' + (e?.message || e)) })
 }
+
+const say = (msg: string, act?: { label: string; run: () => void }) =>
+  window.dispatchEvent(new CustomEvent('lpl-toast', { detail: act ? { msg, act } : msg }))
 
 type FullPrep = { ready: number[]; jobs: number[]; job: { id: number; estimate: { text?: string } } | null }
 const DONE = ['done', 'failed', 'stopped']

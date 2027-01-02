@@ -164,3 +164,40 @@ def test_download_link_needs_no_cookie_but_making_one_does(client, monkeypatch):
     client.cookies.clear()
     assert client.post("/api/download/link", json={"ids": [rows[0]["id"]], "kind": "original"}).status_code == 401
     assert client.get(url).status_code == 200
+
+
+def test_zip_is_prepared_then_has_a_size_resumes_and_reads_as_a_stream(client):
+    """2 Jan 2027: on Tom's phone a series zip showed no progress, came in pieces and a 1 GB zip showed one photo.
+    Now the link prepares the zip (CRCs, with progress), the download has Content-Length, ETag and ranges, and every
+    local header carries size and CRC (no data descriptor, which streaming readers refuse for stored entries)."""
+    import struct
+    rows = _ids()
+    ids = [r["id"] for r in rows]
+    r = client.post("/api/download/link", json={"ids": ids, "kind": "original", "name": "Grecia (originals)", "numbered": True}).json()
+    tok = r["token"]
+    for _ in range(100):
+        st = client.get("/api/download/prep/%s" % tok).json()
+        if st["state"] != "preparing":
+            break
+        time.sleep(0.05)
+    assert st["state"] == "ready" and st["files_done"] == st["files"] == len(rows) and st["bytes_done"] == st["bytes"]
+    full = client.get(r["url"])
+    assert full.status_code == 200 and int(full.headers["content-length"]) == len(full.content) == st["size"]
+    assert full.headers["accept-ranges"] == "bytes" and full.headers["etag"]
+    data = full.content
+    z = zipfile.ZipFile(io.BytesIO(data))
+    assert z.testzip() is None and [n.split(" ", 1)[0] for n in z.namelist()] == ["%02d" % i for i in range(1, len(rows) + 1)]
+    for info in z.infolist():   # local header: no data-descriptor flag, real CRC and size
+        flags, crc, csize, usize = struct.unpack("<6xH6xIII", data[info.header_offset:info.header_offset + 26])
+        assert not flags & 8 and crc == info.CRC and usize == csize == info.file_size
+    # a dropped download resumes where it stopped
+    part = client.get(r["url"], headers={"Range": "bytes=1000-", "If-Range": full.headers["etag"]})
+    assert part.status_code == 206 and part.content == data[1000:]
+    assert part.headers["content-range"] == "bytes 1000-%d/%d" % (len(data) - 1, len(data))
+    # a stale If-Range gets the whole file; a range past the end is refused
+    assert client.get(r["url"], headers={"Range": "bytes=1000-", "If-Range": '"old"'}).status_code == 200
+    assert client.get(r["url"], headers={"Range": "bytes=%d-" % len(data)}).status_code == 416
+    h = client.head(r["url"])
+    assert h.status_code == 200 and int(h.headers["content-length"]) == len(data)
+    assert client.post("/api/download/prep/%s/stop" % tok).json()["ok"]
+    assert client.get("/api/download/prep/nope").status_code == 404
